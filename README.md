@@ -4,6 +4,8 @@
 [![release](https://img.shields.io/github/v/release/nykez/DirtTownTrainerPlus)](https://github.com/nykez/DirtTownTrainerPlus/releases/latest)
 [![license](https://img.shields.io/github/license/nykez/DirtTownTrainerPlus)](LICENSE)
 
+<img src="docs/images/sheet.png" alt="The Trainer Plus sheet in game: Break rocks with radius and count sliders, and Fill a bed with the site's materials" width="360" align="right">
+
 Extra tools for [Dirt Town](https://store.steampowered.com/search/?term=Dirt%20Town), on a paper sheet in the
 game's own look. A code mod for the [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader); it runs
 on its own or next to the [Dirt Town Trainer](https://github.com/veilednet/DirtTownTrainer).
@@ -34,6 +36,8 @@ bed is filled with it the game's own way: the same fill the game uses for a site
 - Only machines of yours. Off in a game with other players (see [Multiplayer](#multiplayer)).
 
 A button that cannot be used says why, in red, under it.
+
+<br clear="right">
 
 ## Requirements
 

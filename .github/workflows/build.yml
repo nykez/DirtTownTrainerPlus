@@ -60,5 +60,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
-          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/*.zip).FullName (Get-ChildItem dist/*.sha256).FullName `
-            --title "Trainer Plus $version" --notes-file dist/notes.md
+          $files = @((Get-ChildItem dist/*.zip).FullName, (Get-ChildItem dist/*.sha256).FullName)
+          # a tag pushed again (moved to another commit) updates its release instead of failing
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME @files --clobber
+            gh release edit $env:GITHUB_REF_NAME --title "Trainer Plus $version" --notes-file dist/notes.md
+          } else {
+            gh release create $env:GITHUB_REF_NAME @files --title "Trainer Plus $version" --notes-file dist/notes.md
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
