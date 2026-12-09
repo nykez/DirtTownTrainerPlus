@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1 - 2026-12-08
+
+- On foot, the menu no longer says "No known bed on walker" in red: it just says no bed is near.
+- Hints for a greyed-out button are grey now; red is only for multiplayer reasons.
+- The guide in the zip has the singleplayer warning and example hotkeys.
+
+### Install
+
+Needs the [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader) (tested with 2.0.4). Download
+`DirtTownTrainerPlus-0.2.1.zip` below and drag its `mods` folder into the Dirt Town folder (Steam: right-click
+Dirt Town > Manage > Browse local files). F11 in a site.
+
 ## 0.2.0 - 2026-12-08
 
 First public release. For Dirt Town 0.1.0 build 9b728dc85f75 (Steam public) with the Dirt Town Mod Loader 2.0.

@@ -7,10 +7,10 @@
 <img src="docs/images/sheet.png" alt="Trainer Plus in game" width="340" align="right">
 
 > [!IMPORTANT]
-> **You need the [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader) (2.0 or newer) for this
-> to work.** Trainer Plus is a mod for the loader, it does nothing on its own. Install the loader first.
+> **You need the [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader) for this to work.**
+> Trainer Plus is a mod for the loader, it does nothing on its own. Install the loader first (tested with 2.0.4).
 
-A couple of extra tools for Dirt Town. Press **F11** in a site to open it.
+Break up rocks and fill truck beds with any material, from an in-game menu. Press **F11** in a site.
 
 **Break rocks** - smashes every broken rock around you into smaller pieces, using the same rock shot the crusher
 uses. Hit it again to break them down further. You can also have it go after rocks that are still in the ground.
@@ -18,10 +18,10 @@ uses. Hit it again to break them down further. You can also have it go after roc
 **Fill a bed** - pick a material (gravel, sand, dirt, topsoil, ore, whatever the map has) and an amount, and
 your hauler or hook truck tipper gets filled with it. Stops when the bed is full.
 
-Works fine alongside veilednet's [Dirt Town Trainer](https://github.com/veilednet/DirtTownTrainer), but doesn't
-need it.
+### [⬇ Download the latest release](https://github.com/nykez/DirtTownTrainerPlus/releases/latest)
 
-**[Download](https://github.com/nykez/DirtTownTrainerPlus/releases/latest)**
+Inspired by veilednet's [Dirt Town Trainer](https://github.com/veilednet/DirtTownTrainer). This is a separate,
+unofficial mod: it works alongside the Trainer but doesn't need it, and isn't part of it.
 
 <br clear="right">
 
@@ -46,8 +46,16 @@ out a new version.
 ## Settings
 
 The loader makes `Dirt Town\mod_configs\trainer_plus.ini` the first time it runs. Open it in Notepad to change
-the key (default F11) or add hotkeys for breaking rocks and filling a bed without opening the menu. Changes apply
-right away, no restart.
+the menu key or add hotkeys, so you can break rocks or fill a bed without opening the menu:
+
+```ini
+menu = F11
+break rocks = Numpad1
+fill bed = Numpad2
+```
+
+Changes apply right away, no restart. Keys can be things like `F11`, `Numpad1`, `Ctrl+B`, `PageUp`, or `none`.
+The numpad keys are free; most letters are already used by the game.
 
 ## Multiplayer
 

@@ -31,6 +31,7 @@ namespace {
     constexpr int kVtPosition = 22;
 
     // the machines that carry a load (vtable offsets) and where each keeps its bed's container number
+    constexpr std::uint32_t VT_WALKER = 0x1D7F260;                  // a player on foot
     constexpr std::uint32_t VT_HAULER = 0x1D7EDE0, VT_TIPPER = 0x1D80080, VT_HOOKLIFT = 0x1D802C0, VT_TRAILER = 0x1D7F970;
     constexpr std::uintptr_t kHaulerContainer = 0xDA0;              // as +0x118EF70 reads it
     constexpr std::uintptr_t kHookBox = 0xF80;                      // hook truck: the box it carries (a machine)
@@ -199,6 +200,12 @@ std::uint32_t VtableRva(std::uintptr_t m) {
     std::uintptr_t vt = 0;
     if (!Rd(m, vt) || vt < reinterpret_cast<std::uintptr_t>(g_exe)) return 0;
     return std::uint32_t(vt - reinterpret_cast<std::uintptr_t>(g_exe));
+}
+
+bool IsWalker(std::uintptr_t m) {
+    if (VtableRva(m) == VT_WALKER) return true;
+    char name[48];
+    return MachineName(m, name, sizeof name) && !strncmp(name, "walker", 6);   // "walker", "walker_7"
 }
 
 int MaterialCount(std::uintptr_t s) {

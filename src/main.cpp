@@ -213,7 +213,8 @@ void Refresh(std::uintptr_t s) {
             snprintf(n.bedKind, sizeof n.bedKind, "%s", game::BedName(bed.kind));
             n.aboard = game::Aboard(s, bed);
         }
-        if (seat && !n.bed) { game::MachineName(seat, n.seatName, sizeof n.seatName); n.seatVt = game::VtableRva(seat); }
+        // a machine you sit in that has no bed this knows (on foot you "drive" your walker: that is no machine to name)
+        if (seat && !n.bed && !game::IsWalker(seat)) { game::MachineName(seat, n.seatName, sizeof n.seatName); n.seatVt = game::VtableRva(seat); }
         n.materials = game::MaterialCount(s);
         if (n.materials > 32) n.materials = 32;
         for (int i = 0; i < n.materials; ++i) game::MaterialName(s, i, n.material[i], sizeof n.material[i]);
@@ -337,7 +338,8 @@ void OnFrame(uintptr_t) {
             if (s.guest) snprintf(why, sizeof why, "Only the host can do this.");
             else if (busy) snprintf(why, sizeof why, "Working: %d left...", s.queued);
             else if (!targets) snprintf(why, sizeof why, "No rocks of that kind within %.0f m.", ask.radius);
-            if (WideButton("Break them", !s.guest && !busy && targets > 0, why, !busy)) g_wantGravel = true;
+            // the reason a button is off: red only when it is about who may do it, else a plain hint
+            if (WideButton("Break them", !s.guest && !busy && targets > 0, why, s.guest)) g_wantGravel = true;
             Wrapped("Each rock is hit by the crusher's own rock shot and breaks into 1 to 4 smaller pieces, as in the "
                     "crusher's jaw. Press again to break them smaller; the smallest go to nothing.");
 
@@ -348,7 +350,7 @@ void OnFrame(uintptr_t) {
                 if (s.aboard >= 0) { snprintf(v, sizeof v, "%.1f m3", s.aboard); Line("Aboard now", v); }
             } else if (s.seatName[0]) {
                 snprintf(v, sizeof v, "%s (+0x%X)", s.seatName, s.seatVt); Line("No known bed on", v, true);
-            } else Line("Bed", "none near", true);
+            } else Line("Bed", "none near");
 
             // the materials, as buttons that wrap
             const float full = ImGui::GetContentRegionAvail().x, gap = 4 * k;
@@ -368,7 +370,7 @@ void OnFrame(uintptr_t) {
             if (s.net) snprintf(why, sizeof why, "Off in a game with others: the fill may not reach their games.");
             else if (!s.bed) snprintf(why, sizeof why, "Drive a hauler or a hook truck with a tipper box, or stand by one.");
             else if (!s.fillable) snprintf(why, sizeof why, "A %s cannot be filled yet.", s.bedKind);
-            if (WideButton(b, !s.net && s.bed && s.fillable, why)) g_wantFill = true;
+            if (WideButton(b, !s.net && s.bed && s.fillable, why, s.net)) g_wantFill = true;
             Wrapped("The game's own fill: it stops when the bed is full, and only fills a machine of yours.");
         }
         if (s.note[0]) { paper::Rule(); Wrapped(s.note, paper::kInk); }

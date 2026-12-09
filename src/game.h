@@ -41,6 +41,7 @@ namespace game {
     bool MachineName(std::uintptr_t m, char* out, std::size_t n);
     bool MachinePos(std::uintptr_t m, V3& p);
     std::uint32_t VtableRva(std::uintptr_t m);   // the machine's class, as an offset into dirttown.exe
+    bool IsWalker(std::uintptr_t m);             // a player on foot (the game counts walkers as machines)
 
     // the site's materials (materials.toml, in the game's order)
     int MaterialCount(std::uintptr_t s);

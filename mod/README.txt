@@ -13,7 +13,7 @@ WHAT YOU NEED
   - Dirt Town 0.1.0, game build 9b728dc85f75 (the Steam public branch, December 2026). The build is
     on the main menu and on line 2 of Dirt Town\mods\modloader.log. On any other build the mod stays
     off and tells you so; it changes nothing.
-  - The Dirt Town Mod Loader 2.0 or newer (version.dll next to dirttown.exe):
+  - The Dirt Town Mod Loader (version.dll next to dirttown.exe), tested with 2.0.4:
     https://github.com/veilednet/DirtTownModLoader
   - Windows 10 or 11, 64-bit. Nothing else to install.
   The Dirt Town Trainer is not needed. Both run side by side.
@@ -43,7 +43,8 @@ SETTINGS
     break rocks = none               a key that breaks the rocks around you without the sheet
     fill bed = none                  a key that fills the bed without the sheet
     radius, max rocks, include rocks in the ground, fill material, fill m3   what the sheet last used
-  Keys are written like F11, Ctrl+G, Alt+B, PageUp, "none" for no key.
+  Keys are written like F11, Numpad1, Ctrl+B, PageUp, "none" for no key. The numpad keys are free;
+  most letters are already used by the game.
 
 MULTIPLAYER
   Built for singleplayer: it probably doesn't work 100% in multiplayer. Use it there at your own risk.

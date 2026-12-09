@@ -1,7 +1,7 @@
 # Trainer Plus: extra tools next to the Dirt Town Trainer. F11 opens its sheet.
 #   trainer_plus.dll   the code; the Mod Loader starts it with the game
 name = "Trainer Plus"
-version = "0.2.0"
+version = "0.2.1"
 author = "nykez"
 description = "Breaks the rocks around you smaller and fills a hauler's or tipper's bed with any material. F11 opens it."
 loader = "2.0"
