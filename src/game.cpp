@@ -162,6 +162,10 @@ bool Guest(std::uintptr_t s) {
     std::uint8_t net = 0; std::int32_t me = 0;
     return Rd(s + kNetworked, net) && Rd(s + kLocalPlayer, me) && net && me != 0;
 }
+bool Networked(std::uintptr_t s) {
+    std::uint8_t net = 0;
+    return Rd(s + kNetworked, net) && net;
+}
 std::size_t MachineCount(std::uintptr_t s) {
     std::uintptr_t b; std::size_t n;
     return VectorOf(s + kMachines, 8, 4096, b, n) ? n : 0;
@@ -344,7 +348,8 @@ double Aboard(std::uintptr_t s, const Bed& b) {
 double FillBed(std::uintptr_t s, const Bed& b, int material, double m3, char* err, std::size_t n) {
     const std::uintptr_t fn = b.kind == BedKind::Hauler ? Fn(R_FILL_HAULER) : b.kind == BedKind::Tipper ? Fn(R_FILL_TIPPER) : 0;
     if (!b.fillable || !fn) { snprintf(err, n, "the game has no fill for a %s", BedName(b.kind)); return -1; }
-    if (Guest(s)) { snprintf(err, n, "in someone else's game the host decides"); return -1; }
+    // the fill is the one a site file's fill_m3 uses when a site is built: nothing says it reaches the other players
+    if (Networked(s)) { snprintf(err, n, "not in a game with others (the fill may not reach their games)"); return -1; }
     if (material < 0 || material >= MaterialCount(s)) { snprintf(err, n, "no material %d", material); return -1; }
     if (!(m3 > 0) || m3 > 60) { snprintf(err, n, "%.1f m3 is not a load", m3); return -1; }
     if (!ContainerLoad(s, b.container)) { snprintf(err, n, "container %d is not on the site's list", b.container); return -1; }

@@ -1,9 +1,9 @@
 # Trainer Plus: extra tools next to the Dirt Town Trainer. F11 opens its sheet.
 #   trainer_plus.dll   the code; the Mod Loader starts it with the game
 name = "Trainer Plus"
-version = "0.1.0"
+version = "0.2.0"
 author = "nykez"
-description = "Turns loose rocks around you into gravel and fills a truck's bed with any material. F11 opens it."
+description = "Breaks the rocks around you smaller and fills a hauler's or tipper's bed with any material. F11 opens it."
 loader = "2.0"
 enabled = true
 # the game routines it calls are at addresses of this build only: on another build the loader leaves it off
@@ -17,9 +17,9 @@ default = "F11"
 help = "Opens and closes the Trainer Plus sheet."
 
 [[setting]]
-name = "rocks to gravel"
+name = "break rocks"
 default = "none"
-help = "Turns every loose rock within the radius around you into gravel, without opening the sheet."
+help = "Breaks every broken rock within the radius around you into smaller pieces, without opening the sheet."
 
 [[setting]]
 name = "fill bed"
@@ -29,17 +29,17 @@ help = "Fills the bed you drive (a hauler, or a hook truck's tipper box; else th
 [[setting]]
 name = "radius"
 default = 15
-help = "Rocks to gravel: how far around you, in metres (2 to 60)."
+help = "Break rocks: how far around you, in metres (2 to 60)."
 
 [[setting]]
 name = "max rocks"
 default = 40
-help = "Rocks to gravel: at most this many rocks per press (1 to 200)."
+help = "Break rocks: at most this many rocks per press (1 to 200)."
 
 [[setting]]
 name = "include rocks in the ground"
 default = false
-help = "Rocks to gravel: true also breaks rocks still bedded in the ground, not only broken ones lying out."
+help = "Break rocks: true also breaks rocks still bedded in the ground, not only broken ones lying out."
 
 [[setting]]
 name = "fill material"

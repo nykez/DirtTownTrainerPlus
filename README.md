@@ -4,11 +4,13 @@ A code mod for the [Dirt Town Mod Loader 2.0](https://github.com/veilednet/DirtT
 [Dirt Town Trainer](https://github.com/veilednet/DirtTownTrainer) and adds what it does not have. **F11** in a site
 opens its sheet (drawn in the loader's paper look).
 
-- **Rocks to gravel**: every loose rock within a radius of you (blasted, broken or dug out) is broken by the game's
-  own rock shot, the one the crusher's jaw fires, with the blast's gravel share at 100 %, so it comes apart as
-  gravel. Rocks still bedded in the ground are left alone.
-- **Fill a bed**: the bed you drive (or the nearest one within 12 m) gets a load of any of the site's materials,
-  laid by the game's own fill. For now: a hook truck's tipper box.
+- **Break rocks**: every broken rock within a radius of you (blasted, broken or dug out, moving or lying still) is
+  hit by the game's own rock shot, the one the crusher's jaw fires, and breaks into 1 to 4 smaller pieces. Press
+  again to break them smaller. Optionally rocks still bedded in the ground too. (It does not turn them into gravel:
+  the blast's gravel share only acts on rock in the ground's grid, not on rock bodies.)
+- **Fill a bed**: the hauler you drive, or a hook truck's tipper box (or the nearest one within 12 m), gets a load
+  of any of the site's materials, by the game's own fill (the one a site file's `fill_m3` uses). Only your own
+  machines, and off in a game with other players.
 
 Game build **0.1.0 9b728dc85f75** only (Steam public, December 2026). Its `mod.toml` names that build, so the loader
 leaves the mod off on any other; the DLL also checks the first bytes of every game routine it calls.
@@ -24,7 +26,7 @@ install.bat      copies it and mod\mod.toml to <game>\mods\trainer_plus\ (close 
 ```
 
 Settings and keys: `Dirt Town\mod_configs\trainer_plus.ini` (written by the loader on the first start; `menu`,
-`rocks to gravel`, `fill bed`, `radius`, `max rocks`, `fill material`, `fill m3`). Log lines start with
+`break rocks`, `fill bed`, `radius`, `max rocks`, `fill material`, `fill m3`). Log lines start with
 `trainer_plus:` in `Dirt Town\mods\modloader.log`.
 
 ## Layout

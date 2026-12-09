@@ -35,6 +35,7 @@ namespace game {
     // ---- the site
     bool SiteOk(std::uintptr_t s);           // its machine list looks like one (a site is loaded)
     bool Guest(std::uintptr_t s);            // in someone else's game: the host decides, so nothing is changed
+    bool Networked(std::uintptr_t s);        // a game with other players (host or guest)
     std::size_t MachineCount(std::uintptr_t s);
     std::uintptr_t Machine(std::uintptr_t s, std::size_t i);
     bool MachineName(std::uintptr_t m, char* out, std::size_t n);

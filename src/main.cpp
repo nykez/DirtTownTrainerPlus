@@ -42,13 +42,17 @@ void SaveF(const char* name, float v, const char* fmt) {
 
 // ---- what the sheet asks for (written on the drawing thread, taken on the main thread)
 struct Ask { float radius = 15; int maxRocks = 40; bool bedded = false; char material[40] = "gravel"; float m3 = 6; };
+bool Same(const Ask& a, const Ask& b) {
+    return a.radius == b.radius && a.maxRocks == b.maxRocks && a.bedded == b.bedded && a.m3 == b.m3 &&
+           !strcmp(a.material, b.material);
+}
 SRWLOCK g_askLock = SRWLOCK_INIT;
 Ask g_ask;
 std::atomic<bool> g_wantGravel{ false }, g_wantFill{ false }, g_open{ false };
 
 // ---- what the sheet shows (written on the main thread)
 struct Snap {
-    bool site = false, guest = false, pos = false;
+    bool site = false, guest = false, net = false, pos = false;
     game::RockTally around;                                  // rocks within the radius, by kind
     int rocks = 0;
     // the bed the fill would go to
@@ -118,7 +122,7 @@ void StartGravel(std::uintptr_t s, float radius, int maxRocks, bool bedded) {
     g_done = g_failed = g_logged = 0;
     g_jobRadius = radius;
     g_rocksBefore = game::RockCount(s);
-    ml->Log(MOD, "rocks to gravel: within %.0f m of (%.1f, %.1f, %.1f): %d moving, %d out of the ground, %d in it%s; "
+    ml->Log(MOD, "break rocks:within %.0f m of (%.1f, %.1f, %.1f): %d moving, %d out of the ground, %d in it%s; "
             "%d taken; %zu rocks on the site", radius, me.x, me.y, me.z, t.moving, t.out, t.bedded,
             bedded ? " (in-ground ones included)" : "", got, g_rocksBefore);
     for (int i = 0; i < got && i < 5; ++i) {
@@ -127,7 +131,7 @@ void StartGravel(std::uintptr_t s, float radius, int maxRocks, bool bedded) {
                 r.pos.z, r.volume, r.half[0], r.half[1], r.half[2], KindOf(r), std::sqrt(game::Dist2(r.pos, me)));
     }
     if (!got) Note("No rocks to break within %.0f m.", radius);
-    else Note("Turning %d rock(s) into gravel...", got);
+    else Note("Breaking %d rock(s)...", got);
 }
 
 // a rock's list number shifts when the game takes one out: find each queued rock again by its body before its shot
@@ -154,18 +158,18 @@ void StepGravel(std::uintptr_t s) {
         char why[200];
         if (game::RockToGravel(s, r, why, sizeof why)) {
             ++g_done;
-            if (g_logged < 5) { ml->Log(MOD, "rocks to gravel: %s", why); ++g_logged; }
+            if (g_logged < 5) { ml->Log(MOD, "break rocks:%s", why); ++g_logged; }
         } else {
             ++g_failed;
-            if (g_logged < 12) { ml->Log(MOD, "rocks to gravel: not done: %s", why); ++g_logged; }
+            if (g_logged < 12) { ml->Log(MOD, "break rocks:not done: %s", why); ++g_logged; }
         }
     }
     if (g_queue.empty() && (g_done || g_failed)) {
         std::size_t after = game::RockCount(s);
-        ml->Log(MOD, "rocks to gravel: %d shot, %d not; rocks on the site %zu -> %zu", g_done, g_failed, g_rocksBefore, after);
+        ml->Log(MOD, "break rocks:%d shot, %d not; rocks on the site %zu -> %zu", g_done, g_failed, g_rocksBefore, after);
         char t[128];
-        if (g_failed) snprintf(t, sizeof t, "%d rock(s) to gravel, %d left (modloader.log says why)", g_done, g_failed);
-        else snprintf(t, sizeof t, "%d rock(s) turned to gravel", g_done);
+        if (g_failed) snprintf(t, sizeof t, "%d rock(s) broken, %d left whole (modloader.log says why)", g_done, g_failed);
+        else snprintf(t, sizeof t, "%d rock(s) broken", g_done);
         ml->Toast(t);
         Note("%s", t);
         g_done = g_failed = 0;
@@ -197,6 +201,7 @@ void Refresh(std::uintptr_t s) {
     n.site = game::SiteOk(s);
     if (n.site) {
         n.guest = game::Guest(s);
+        n.net = game::Networked(s);
         n.rocks = int(game::RockCount(s));
         game::V3 me;
         n.pos = PlayerAt(s, me);
@@ -222,14 +227,15 @@ void OnTick(uintptr_t site) {
     if (!g_ok || !site || !game::SiteOk(site)) { g_queue.clear(); return; }
     Ask ask;
     AcquireSRWLockShared(&g_askLock); ask = g_ask; ReleaseSRWLockShared(&g_askLock);
-    if (ml->KeyPressed(MOD, "rocks to gravel")) g_wantGravel = true;
+    if (ml->KeyPressed(MOD, "break rocks")) g_wantGravel = true;
     if (ml->KeyPressed(MOD, "fill bed")) g_wantFill = true;
 
     if (g_wantGravel.exchange(false) && g_queue.empty()) StartGravel(site, ask.radius, ask.maxRocks, ask.bedded);
     if (!g_queue.empty()) StepGravel(site);
     if (g_wantFill.exchange(false)) DoFill(site, ask.material, ask.m3);
 
-    if (++g_tick % 15 == 0 || !g_queue.empty()) Refresh(site);
+    // what the sheet shows: only while it is open (or a job runs), a few times a second
+    if ((g_open && ++g_tick % 15 == 0) || !g_queue.empty()) Refresh(site);
 }
 
 // ---- the sheet (drawing thread)
@@ -315,7 +321,7 @@ void OnFrame(uintptr_t) {
             if (s.guest) Wrapped("Someone else's game: the host decides, nothing here changes it.", paper::kRed);
 
             // ---- rocks
-            paper::Sub("Rocks to gravel");
+            paper::Sub("Break rocks");
             paper::Slider("##radius", "Radius", &ask.radius, 2, 60, "%.0f m");
             float mx = float(ask.maxRocks);
             if (paper::Slider("##max", "At most", &mx, 1, 200, "%.0f rocks")) ask.maxRocks = int(mx + 0.5f);
@@ -331,9 +337,9 @@ void OnFrame(uintptr_t) {
             if (s.guest) snprintf(why, sizeof why, "Only the host can do this.");
             else if (busy) snprintf(why, sizeof why, "Working: %d left...", s.queued);
             else if (!targets) snprintf(why, sizeof why, "No rocks of that kind within %.0f m.", ask.radius);
-            if (WideButton("Turn them to gravel", !s.guest && !busy && targets > 0, why, !busy)) g_wantGravel = true;
-            Wrapped("Each rock is broken by the crusher's own rock shot with the blast's gravel share at 100 %, "
-                    "so it should come apart as gravel. Try a few first.");
+            if (WideButton("Break them", !s.guest && !busy && targets > 0, why, !busy)) g_wantGravel = true;
+            Wrapped("Each rock is hit by the crusher's own rock shot and breaks into 1 to 4 smaller pieces, as in the "
+                    "crusher's jaw. Press again to break them smaller; the smallest go to nothing.");
 
             // ---- fill
             paper::Sub("Fill a bed");
@@ -359,10 +365,10 @@ void OnFrame(uintptr_t) {
             paper::Slider("##m3", "Amount", &ask.m3, 0.5f, 40, "%.1f m3");
             char b[64]; snprintf(b, sizeof b, "Fill with %s", ask.material);
             why[0] = 0;
-            if (s.guest) snprintf(why, sizeof why, "Only the host can do this.");
+            if (s.net) snprintf(why, sizeof why, "Off in a game with others: the fill may not reach their games.");
             else if (!s.bed) snprintf(why, sizeof why, "Drive a hauler or a hook truck with a tipper box, or stand by one.");
             else if (!s.fillable) snprintf(why, sizeof why, "A %s cannot be filled yet.", s.bedKind);
-            if (WideButton(b, !s.guest && s.bed && s.fillable, why)) g_wantFill = true;
+            if (WideButton(b, !s.net && s.bed && s.fillable, why)) g_wantFill = true;
             Wrapped("The game's own fill: it stops when the bed is full, and only fills a machine of yours.");
         }
         if (s.note[0]) { paper::Rule(); Wrapped(s.note, paper::kInk); }
@@ -370,14 +376,18 @@ void OnFrame(uintptr_t) {
     }
     ImGui::End();
 
-    // settings: kept once a slider is let go or a choice changes
-    if (memcmp(&ask, &before, sizeof ask)) {
+    // settings: written to the file once a slider is let go, and only what changed since the last write
+    if (!Same(ask, before)) {
         AcquireSRWLockExclusive(&g_askLock); g_ask = ask; ReleaseSRWLockExclusive(&g_askLock);
     }
-    if (ImGui::IsMouseReleased(0)) {
-        SaveF("radius", ask.radius, "%.0f"); SaveF("max rocks", float(ask.maxRocks), "%.0f"); SaveF("fill m3", ask.m3, "%.1f");
-        ml->SetSetting(MOD, "fill material", ask.material);
-        ml->SetSetting(MOD, "include rocks in the ground", ask.bedded ? "true" : "false");
+    static Ask saved = ask;
+    if (!ImGui::IsMouseDown(0) && !Same(ask, saved)) {
+        if (ask.radius != saved.radius) SaveF("radius", ask.radius, "%.0f");
+        if (ask.maxRocks != saved.maxRocks) SaveF("max rocks", float(ask.maxRocks), "%.0f");
+        if (ask.m3 != saved.m3) SaveF("fill m3", ask.m3, "%.1f");
+        if (strcmp(ask.material, saved.material)) ml->SetSetting(MOD, "fill material", ask.material);
+        if (ask.bedded != saved.bedded) ml->SetSetting(MOD, "include rocks in the ground", ask.bedded ? "true" : "false");
+        saved = ask;
     }
 }
 }  // namespace
