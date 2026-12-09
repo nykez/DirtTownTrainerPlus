@@ -13,7 +13,6 @@ namespace {
     // ---- the site (offsets from the site object, build 9b728dc85f75)
     constexpr std::uintptr_t kMaterials = 0x3090;       // std::vector<Material>, 0x170 each, std::string name first
     constexpr std::uintptr_t kMaterialSize = 0x170;
-    constexpr std::uintptr_t kGridF0 = 0x30C0, kGridF1 = 0x3130, kGridQ = 0x3134;   // the bed fill's grid figures
     constexpr std::uintptr_t kBodies = 0x48C0;          // Jolt BodyInterface; +0x28 -> physics holder, its +0x38 the system
     constexpr std::uintptr_t kGravelShare = 0x59E0;     // rock.toml [blast] gravel_share (float, the blast block is +0x59D8)
     constexpr std::uintptr_t kRocks = 0x11938;          // std::vector<Rock>, 0x480 each
@@ -23,37 +22,33 @@ namespace {
     constexpr std::uintptr_t kNetworked = 0x15A88;      // byte: a game with others
     constexpr std::uintptr_t kContainers = 0x15DE0;     // std::vector<Container>, 0x360 each, +0x108 the load
     constexpr std::uintptr_t kContainerSize = 0x360, kContainerLoad = 0x108;
-    constexpr std::uintptr_t kLedger = 0x1D0D8;         // double* tonnage ledger, one per material
 
-    // inside a rock
-    constexpr std::uintptr_t rBody = 0x00, rHalf = 0x10, rVolume = 0x20, rMaterial = 0x2C, rDynamic = 0x1BE;
+    // inside a rock (the game's "needle: rock" log line, dirttown.exe+0x10E4500, prints these)
+    constexpr std::uintptr_t rBody = 0x00, rHalf = 0x10, rVolume = 0x20, rMaterial = 0x2C, rDynamic = 0x1BE, rEmerged = 0x2BC;
     // inside a Jolt body
     constexpr std::uintptr_t bPos = 0x00, bId = 0x80;
     // a machine: vtable +0, std::string name +8, vtable slot 22 its position (GCC: hidden return first, then this)
     constexpr int kVtPosition = 22;
 
-    // the machines that carry a load (vtable offsets) and where each keeps its bed
-    constexpr std::uint32_t VT_TIPPER = 0x1D80080, VT_HOOKLIFT = 0x1D802C0, VT_TRAILER = 0x1D7F970;
+    // the machines that carry a load (vtable offsets) and where each keeps its bed's container number
+    constexpr std::uint32_t VT_HAULER = 0x1D7EDE0, VT_TIPPER = 0x1D80080, VT_HOOKLIFT = 0x1D802C0, VT_TRAILER = 0x1D7F970;
+    constexpr std::uintptr_t kHaulerContainer = 0xDA0;              // as +0x118EF70 reads it
     constexpr std::uintptr_t kHookBox = 0xF80;                      // hook truck: the box it carries (a machine)
-    constexpr std::uintptr_t kTipContainer = 0x1394, kTipFloor = 0x1148, kTipTop = 0x114C;
-    constexpr std::uintptr_t kTrailerContainer = 0x1260, kTrailerWake = 0x1104;
+    constexpr std::uintptr_t kTipContainer = 0x1394;                // as +0x118F470 reads it
+    constexpr std::uintptr_t kTrailerContainer = 0x1260;
 
     // ---- the game routines, and their first 16 bytes on this build
     struct Routine { const char* name; std::uint32_t rva; std::uint8_t head[16]; bool ok; };
     Routine kRoutines[] = {
-        { "bed fill",   0x19D0C00, { 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x55, 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xD8 } },
-        { "aboard",     0x278A10,  { 0x4C, 0x8B, 0x51, 0x20, 0x48, 0x8B, 0x51, 0x28, 0x49, 0x89, 0xC8, 0x4C, 0x39, 0xD2, 0x0F, 0x84 } },
-        { "grid a",     0x4DB7C0,  { 0x48, 0x8B, 0x11, 0x4C, 0x8B, 0x49, 0x08, 0x49, 0x29, 0xD1, 0x74, 0x5B, 0x48, 0xB8, 0xA7, 0x37 } },
-        { "grid b",     0x4DB830,  { 0x48, 0x8B, 0x11, 0x4C, 0x8B, 0x49, 0x08, 0x49, 0x29, 0xD1, 0x74, 0x6B, 0x48, 0xB8, 0xA7, 0x37 } },
-        { "grid c",     0x4DB8B0,  { 0x48, 0x8B, 0x11, 0x4C, 0x8B, 0x49, 0x08, 0x49, 0x29, 0xD1, 0x74, 0x70, 0x49, 0xC1, 0xF9, 0x04 } },
-        { "wake body",  0x300730,  { 0x56, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x41, 0x28, 0x48, 0x8B, 0x58, 0x38, 0x48, 0x81 } },
-        { "rock shot",  0xD13890,  { 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00, 0xC5, 0xFA, 0x10, 0x15, 0xBA, 0xDC } },
+        { "hauler fill", 0x118EF70, { 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x55, 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0x98 } },
+        { "tipper fill", 0x118F470, { 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x55, 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xC0, 0x00, 0x00 } },
+        { "aboard",      0x278A10,  { 0x4C, 0x8B, 0x51, 0x20, 0x48, 0x8B, 0x51, 0x28, 0x49, 0x89, 0xC8, 0x4C, 0x39, 0xD2, 0x0F, 0x84 } },
+        { "rock shot",   0xD13890,  { 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00, 0xC5, 0xFA, 0x10, 0x15, 0xBA, 0xDC } },
     };
-    enum { R_LAY, R_ABOARD, R_GRID_A, R_GRID_B, R_GRID_C, R_WAKE, R_SHOT };
+    enum { R_FILL_HAULER, R_FILL_TIPPER, R_ABOARD, R_SHOT };
 
     std::uintptr_t Fn(int r) { return g_ready && kRoutines[r].ok ? reinterpret_cast<std::uintptr_t>(g_exe) + kRoutines[r].rva : 0; }
 
-    template <class T> T At(std::uintptr_t a) { return *reinterpret_cast<const T*>(a); }
     struct GStr { const char* p; std::uint64_t n; };    // libstdc++ std::string: data pointer, length
 
     std::uintptr_t Physics(std::uintptr_t s) {
@@ -85,28 +80,21 @@ namespace {
         begin = b; n = (e - b) / stride;
         return true;
     }
-    bool ReadRock(std::uintptr_t s, std::uintptr_t phys, std::uintptr_t begin, std::size_t i, Rock& r, bool& loose) {
+    // one rock of the list; false when it has no body (gone, or never had one) or cannot be read
+    bool ReadRock(std::uintptr_t phys, std::uintptr_t begin, std::size_t i, Rock& r) {
         std::uintptr_t a = begin + i * kRockSize;
-        std::int32_t body = -1; std::uint8_t dyn = 0;
-        if (!Rd(a + rBody, body) || !Rd(a + rDynamic, dyn)) return false;
-        loose = body != -1 && dyn != 0;
-        if (!loose) return true;
-        r.index = i; r.body = std::uint32_t(body);
+        std::int32_t body = -1; std::uint8_t dyn = 0, em = 0;
+        if (!Rd(a + rBody, body) || body == -1 || !Rd(a + rDynamic, dyn) || !Rd(a + rEmerged, em)) return false;
+        r.index = i; r.body = std::uint32_t(body); r.moving = dyn != 0; r.emerged = em != 0;
         if (!CopyIn(a + rHalf, r.half, sizeof r.half) || !Rd(a + rVolume, r.volume) || !Rd(a + rMaterial, r.material)) return false;
-        if (!BodyPos(phys, r.body, r.pos)) { loose = false; return true; }   // no body to find: leave it be
-        (void)s;
-        return true;
+        return BodyPos(phys, r.body, r.pos);
     }
+    bool OutOfGround(const Rock& r) { return r.moving || r.emerged; }
 
     // ---- the calls into the game, each alone in a function so its fault guard holds no C++ objects
     using ShotFn = void (*)(std::uintptr_t site, const void* where, const void* params);
-    using LayFn = double (*)(std::uintptr_t load, int material, double m3, float h, const void* grid, std::uintptr_t site);
+    using FillFn = double (*)(std::uintptr_t site, std::uintptr_t machine, int material, double m3);
     using AboardFn = double (*)(std::uintptr_t load);
-    using GridFn = int (*)(std::uintptr_t materials);
-    using WakeFn = void (*)(std::uintptr_t bodies, std::uint32_t id, int how);
-#pragma pack(push, 1)
-    struct Grid { int a, b, c; float f0, f1; std::uint64_t q; };
-#pragma pack(pop)
 
     // fires the shot with gravel_share at 1 for its length, and puts the site's own value back whatever happens.
     // 0: done, 1: the game faulted, 2: the share could not be set
@@ -119,26 +107,13 @@ namespace {
         Wr(s + kGravelShare, old);
         return rc;
     }
-    double CallLay(std::uintptr_t fn, std::uintptr_t load, int mat, double m3, float h, const Grid* g, std::uintptr_t s) {
-        __try { return reinterpret_cast<LayFn>(fn)(load, mat, m3, h, g, s); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
-    }
-    bool CallGrid(std::uintptr_t s, Grid& g) {
-        __try {
-            std::uintptr_t mats = s + kMaterials;
-            g.a = reinterpret_cast<GridFn>(Fn(R_GRID_A))(mats);
-            g.b = reinterpret_cast<GridFn>(Fn(R_GRID_B))(mats);
-            g.c = reinterpret_cast<GridFn>(Fn(R_GRID_C))(mats);
-            return true;
-        } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    bool CallFill(std::uintptr_t fn, std::uintptr_t s, std::uintptr_t m, int mat, double m3) {
+        __try { reinterpret_cast<FillFn>(fn)(s, m, mat, m3); return true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     }
     double CallAboard(std::uintptr_t fn, std::uintptr_t load) {
         __try { return reinterpret_cast<AboardFn>(fn)(load); }
         __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
-    }
-    void CallWake(std::uintptr_t fn, std::uintptr_t bodies, std::uint32_t id) {
-        __try { reinterpret_cast<WakeFn>(fn)(bodies, id, 1); }
-        __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
 
     std::uintptr_t ContainerLoad(std::uintptr_t s, int c) {
@@ -248,18 +223,21 @@ std::size_t RockCount(std::uintptr_t s) {
     std::uintptr_t b; std::size_t n;
     return VectorOf(s + kRocks, kRockSize, 200000, b, n) ? n : 0;
 }
-int LooseRocksNear(std::uintptr_t s, const V3& c, double r, Rock* out, int max, int* total) {
+int RocksNear(std::uintptr_t s, const V3& c, double r, bool bedded, Rock* out, int max, int* total, RockTally* tally) {
     if (total) *total = 0;
+    if (tally) *tally = {};
     std::uintptr_t begin; std::size_t n;
     std::uintptr_t phys = Physics(s);
     if (!phys || !VectorOf(s + kRocks, kRockSize, 200000, begin, n)) return 0;
     const double r2 = r * r;
     int got = 0, all = 0;
     for (std::size_t i = 0; i < n; ++i) {
-        Rock k; bool loose = false;
-        if (!ReadRock(s, phys, begin, i, k, loose) || !loose) continue;
+        Rock k;
+        if (!ReadRock(phys, begin, i, k)) continue;
         const double d2 = Dist2(k.pos, c);
         if (d2 > r2) continue;
+        if (tally) { if (k.moving) ++tally->moving; else if (k.emerged) ++tally->out; else ++tally->bedded; }
+        if (!OutOfGround(k) && !bedded) continue;
         ++all;
         // keep the nearest `max`, in order (insertion: max is small)
         int at = got;
@@ -278,12 +256,12 @@ bool RockToGravel(std::uintptr_t s, const Rock& r, char* err, std::size_t n) {
     const std::uintptr_t fn = Fn(R_SHOT);
     if (!fn) { snprintf(err, n, "the game's rock shot is not where this build has it"); return false; }
     if (Guest(s)) { snprintf(err, n, "in someone else's game the host decides"); return false; }
-    // the rock must still be the same loose rock (the list moves as rocks come and go)
+    // the rock must still be the same rock (the list moves as rocks come and go)
     std::uintptr_t begin; std::size_t cnt;
     std::uintptr_t phys = Physics(s);
-    Rock now; bool loose = false;
+    Rock now;
     if (!VectorOf(s + kRocks, kRockSize, 200000, begin, cnt) || r.index >= cnt ||
-        !ReadRock(s, phys, begin, r.index, now, loose) || !loose || now.body != r.body) {
+        !ReadRock(phys, begin, r.index, now) || now.body != r.body) {
         snprintf(err, n, "rock %u is no longer there", r.body);
         return false;
     }
@@ -306,22 +284,32 @@ bool RockToGravel(std::uintptr_t s, const Rock& r, char* err, std::size_t n) {
     case 1: snprintf(err, n, "the game faulted in the rock shot"); return false;
     case 2: snprintf(err, n, "the blast settings could not be changed"); return false;
     }
-    // did it go? the same body id still loose anywhere means the shot left it
+    // did it go? the same body id still in the list means the shot left it
     if (VectorOf(s + kRocks, kRockSize, 200000, begin, cnt)) {
         phys = Physics(s);
         for (std::size_t i = 0; i < cnt; ++i) {
-            Rock k; bool l = false;
-            if (ReadRock(s, phys, begin, i, k, l) && l && k.body == r.body) {
-                snprintf(err, n, "the shot left rock %u whole (reach %.2f m)", r.body, reach);
+            Rock k;
+            if (ReadRock(phys, begin, i, k) && k.body == r.body) {
+                snprintf(err, n, "the shot left rock %u whole (reach %.2f m, %s)", r.body, reach,
+                         now.moving ? "moving" : now.emerged ? "out of the ground" : "in the ground");
                 return false;
             }
         }
     }
-    snprintf(err, n, "rock %u (%.2f m3) shot with reach %.2f m", r.body, now.volume, reach);
+    snprintf(err, n, "rock %u (%.2f m3, %s) shot with reach %.2f m", r.body, now.volume,
+             now.moving ? "moving" : now.emerged ? "out of the ground" : "in the ground", reach);
     return true;
 }
 
 // ---- beds
+const char* BedName(BedKind k) {
+    switch (k) {
+    case BedKind::Hauler: return "hauler bed";
+    case BedKind::Tipper: return "tipper box";
+    case BedKind::Trailer: return "trailer";
+    default: return "bed";
+    }
+}
 bool BedOf(std::uintptr_t m, Bed& b) {
     const std::uint32_t vt = VtableRva(m);
     if (!b.machine) b.machine = m;
@@ -330,16 +318,20 @@ bool BedOf(std::uintptr_t m, Bed& b) {
         if (!Rd(m + kHookBox, box) || !box) return false;          // a hook truck with nothing on its hook
         return BedOf(box, b);
     }
+    if (vt == VT_HAULER) {
+        b.box = m; b.kind = BedKind::Hauler;
+        b.fillable = Rd(m + kHaulerContainer, b.container) && b.container >= 0;
+        return true;
+    }
     if (vt == VT_TIPPER) {
-        b.box = m; b.kind = "tipper box"; b.wake = 0;
-        if (!Rd(m + kTipContainer, b.container) || !Rd(m + kTipFloor, b.floor) || !Rd(m + kTipTop, b.top)) return false;
-        b.fillable = b.container >= 0 && std::isfinite(b.floor) && std::isfinite(b.top) && b.top > b.floor;
+        b.box = m; b.kind = BedKind::Tipper;
+        b.fillable = Rd(m + kTipContainer, b.container) && b.container >= 0;
         return true;
     }
     if (vt == VT_TRAILER) {
-        b.box = m; b.kind = "trailer";
-        if (!Rd(m + kTrailerContainer, b.container) || !Rd(m + kTrailerWake, b.wake)) return false;
-        b.fillable = false;                                        // its floor and top are in its spec: not found yet
+        b.box = m; b.kind = BedKind::Trailer;
+        Rd(m + kTrailerContainer, b.container);
+        b.fillable = false;                                        // no fill of the game's found for trailers yet
         return true;
     }
     return false;
@@ -350,30 +342,17 @@ double Aboard(std::uintptr_t s, const Bed& b) {
     return CallAboard(fn, load);
 }
 double FillBed(std::uintptr_t s, const Bed& b, int material, double m3, char* err, std::size_t n) {
-    const std::uintptr_t lay = Fn(R_LAY);
-    if (!lay || !Fn(R_GRID_A) || !Fn(R_GRID_B) || !Fn(R_GRID_C)) { snprintf(err, n, "the game's bed fill is not where this build has it"); return -1; }
+    const std::uintptr_t fn = b.kind == BedKind::Hauler ? Fn(R_FILL_HAULER) : b.kind == BedKind::Tipper ? Fn(R_FILL_TIPPER) : 0;
+    if (!b.fillable || !fn) { snprintf(err, n, "the game has no fill for a %s", BedName(b.kind)); return -1; }
     if (Guest(s)) { snprintf(err, n, "in someone else's game the host decides"); return -1; }
-    if (!b.fillable) { snprintf(err, n, "this %s cannot be filled yet", b.kind); return -1; }
     if (material < 0 || material >= MaterialCount(s)) { snprintf(err, n, "no material %d", material); return -1; }
     if (!(m3 > 0) || m3 > 60) { snprintf(err, n, "%.1f m3 is not a load", m3); return -1; }
-    const std::uintptr_t load = ContainerLoad(s, b.container);
-    if (!load) { snprintf(err, n, "container %d is not on the site's list", b.container); return -1; }
-
-    // as the game's own fills (a site's fill_m3, the hook truck's box fill) call it
-    const float h = b.top - (b.floor + (b.top - b.floor + 1.0f) * 0.5f);
-    Grid g{};
-    if (!CallGrid(s, g) || !Rd(s + kGridF0, g.f0) || !Rd(s + kGridF1, g.f1) || !Rd(s + kGridQ, g.q)) {
-        snprintf(err, n, "the material grid could not be read"); return -1;
-    }
-    const double laid = CallLay(lay, load, material, m3, h, &g, s);
-    if (laid < 0) { snprintf(err, n, "the game faulted in the bed fill"); return -1; }
-    if (laid > 0) {
-        std::uintptr_t ledger = 0; double t = 0;
-        if (Rd(s + kLedger, ledger) && ledger && Rd(ledger + std::uintptr_t(material) * 8, t))
-            Wr(ledger + std::uintptr_t(material) * 8, t + laid);
-        if (b.wake && Fn(R_WAKE)) CallWake(Fn(R_WAKE), s + kBodies, b.wake);
-    }
-    snprintf(err, n, "%.2f m3 laid in the %s (container %d)", laid, b.kind, b.container);
+    if (!ContainerLoad(s, b.container)) { snprintf(err, n, "container %d is not on the site's list", b.container); return -1; }
+    const double before = Aboard(s, b);
+    if (!CallFill(fn, s, b.box, material, m3)) { snprintf(err, n, "the game faulted in the %s fill", BedName(b.kind)); return -1; }
+    const double after = Aboard(s, b);
+    const double laid = before >= 0 && after >= 0 ? after - before : 0;
+    snprintf(err, n, "%.2f m3 laid in the %s (container %d), %.2f -> %.2f m3 aboard", laid, BedName(b.kind), b.container, before, after);
     return laid;
 }
 }  // namespace game

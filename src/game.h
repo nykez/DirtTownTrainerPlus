@@ -47,6 +47,9 @@ namespace game {
     int MaterialIndex(std::uintptr_t s, const char* name);       // -1: none of that name
 
     // ---- rocks
+    // The game keeps a rock "dynamic" only while it moves: one that has lain still for rock.toml [rock] park_after
+    // (3 s) is parked, static again. So what tells a broken rock from one still in the ground is "emerged": out of
+    // the ground (blasted, broken, dug out), parked or not.
     struct Rock {
         std::size_t index = 0;               // in the site's rock list (it changes as rocks come and go)
         std::uint32_t body = 0;              // its Jolt body id
@@ -54,26 +57,32 @@ namespace game {
         float half[3] = {};                  // half extents, metres
         double volume = 0;                   // m3
         int material = -1;
+        bool moving = false;                 // dynamic now
+        bool emerged = false;                // out of the ground
     };
-    // loose rocks (the game's "dynamic" ones: broken out, blasted, dug up) within r of c, nearest first.
-    // Returns how many went into out (at most max); *total gets how many there are in all.
-    int LooseRocksNear(std::uintptr_t s, const V3& c, double r, Rock* out, int max, int* total);
+    struct RockTally { int moving = 0, out = 0, bedded = 0; };   // within the radius: moving, out (parked), in the ground
+    // rocks within r of c, nearest first: out of the ground (moving or parked), and with `bedded` the ones still in it.
+    // Returns how many went into out (at most max); *total gets how many there are in all; *tally counts each kind.
+    int RocksNear(std::uintptr_t s, const V3& c, double r, bool bedded, Rock* out, int max, int* total, RockTally* tally);
     std::size_t RockCount(std::uintptr_t s);
     // turns one rock into gravel with the game's own rock shot (main thread only). false: not done, why in err
     bool RockToGravel(std::uintptr_t s, const Rock& r, char* err, std::size_t n);
 
     // ---- beds (what carries loose material)
+    // The game fills a bed itself when a site file says fill_m3: dirttown.exe+0x118EF70 for a hauler,
+    // +0x118F470 for a hook truck's tipper box, both (site, machine, material, m3). They lay the grains, wake the
+    // bed's bodies, add to the site's tonnage and write a line in the game's log. They fill only a bed of yours.
+    enum class BedKind { None, Hauler, Tipper, Trailer };
     struct Bed {
         std::uintptr_t machine = 0;          // what you pointed at
         std::uintptr_t box = 0;              // what holds the load (a hook truck's box is its own machine)
         int container = -1;                  // the site's container number
-        float floor = 0, top = 0;
-        std::uint32_t wake = 0;              // a body to wake after a fill (trailers), 0 none
-        const char* kind = "";               // "tipper box", "trailer"
-        bool fillable = false;               // floor and top known: the fill can be called
+        BedKind kind = BedKind::None;
+        bool fillable = false;               // the game has a fill for this kind
     };
+    const char* BedName(BedKind k);
     bool BedOf(std::uintptr_t m, Bed& b);    // false: this machine has no bed this knows
     double Aboard(std::uintptr_t s, const Bed& b);                     // m3 in it now, -1 unknown
-    // lays m3 of the material in the bed, the game's own way (main thread only); m3 laid, -1 on failure (err)
+    // lays m3 of the material in the bed with the game's own fill (main thread only); m3 laid, -1 on failure (err)
     double FillBed(std::uintptr_t s, const Bed& b, int material, double m3, char* err, std::size_t n);
 }

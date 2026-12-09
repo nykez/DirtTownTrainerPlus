@@ -24,7 +24,7 @@ help = "Turns every loose rock within the radius around you into gravel, without
 [[setting]]
 name = "fill bed"
 default = "none"
-help = "Fills the bed you drive (or the nearest one) with the chosen material, without opening the sheet."
+help = "Fills the bed you drive (a hauler, or a hook truck's tipper box; else the nearest one) with the chosen material, without opening the sheet."
 
 [[setting]]
 name = "radius"
@@ -35,6 +35,11 @@ help = "Rocks to gravel: how far around you, in metres (2 to 60)."
 name = "max rocks"
 default = 40
 help = "Rocks to gravel: at most this many rocks per press (1 to 200)."
+
+[[setting]]
+name = "include rocks in the ground"
+default = false
+help = "Rocks to gravel: true also breaks rocks still bedded in the ground, not only broken ones lying out."
 
 [[setting]]
 name = "fill material"

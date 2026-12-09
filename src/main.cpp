@@ -1,8 +1,8 @@
 // Trainer Plus: a code mod for the Dirt Town Mod Loader 2.0, next to the Dirt Town Trainer.
 //
-//   Rocks to gravel   every loose rock within a radius of you is broken by the game's own rock shot (the one the
-//                     crusher's jaw fires) with the blast's gravel share at 1, so it comes apart as gravel
-//   Fill a bed        the bed you drive (or the nearest one) gets a load of any material, laid by the game's own fill
+//   Rocks to gravel   every rock out of the ground within a radius of you is broken by the game's own rock shot (the
+//                     one the crusher's jaw fires) with the blast's gravel share at 1, so it comes apart as gravel
+//   Fill a bed        the bed you drive (or the nearest one) gets a load of any material, by the game's own fill
 //
 // Threads: game code runs only in the tick event (the game's main thread). The sheet is drawn in the frame event: it
 // reads a snapshot the tick makes and hands requests back to it.
@@ -30,13 +30,18 @@ float SettingF(const char* name, float def, float lo, float hi) {
     if (end == t || !std::isfinite(v)) return def;
     return v < lo ? lo : v > hi ? hi : float(v);
 }
+bool SettingB(const char* name, bool def) {
+    char t[16] = "";
+    if (ml->Setting(MOD, name, t, sizeof t) <= 0) return def;
+    return !_stricmp(t, "true") || !strcmp(t, "1") || !_stricmp(t, "yes") || !_stricmp(t, "on");
+}
 void SaveF(const char* name, float v, const char* fmt) {
     char t[32]; snprintf(t, sizeof t, fmt, v);
     ml->SetSetting(MOD, name, t);
 }
 
 // ---- what the sheet asks for (written on the drawing thread, taken on the main thread)
-struct Ask { float radius = 15; int maxRocks = 40; char material[40] = "gravel"; float m3 = 6; };
+struct Ask { float radius = 15; int maxRocks = 40; bool bedded = false; char material[40] = "gravel"; float m3 = 6; };
 SRWLOCK g_askLock = SRWLOCK_INIT;
 Ask g_ask;
 std::atomic<bool> g_wantGravel{ false }, g_wantFill{ false }, g_open{ false };
@@ -44,33 +49,34 @@ std::atomic<bool> g_wantGravel{ false }, g_wantFill{ false }, g_open{ false };
 // ---- what the sheet shows (written on the main thread)
 struct Snap {
     bool site = false, guest = false, pos = false;
-    int looseNear = 0, rocks = 0;
-    float radius = 0;
+    game::RockTally around;                                  // rocks within the radius, by kind
+    int rocks = 0;
     // the bed the fill would go to
     bool bed = false, fillable = false;
     char bedName[48] = "", bedKind[24] = "";
     double aboard = -1;
-    char nearName[48] = "";                                // the machine you sit in when it has no bed this knows
-    unsigned nearVt = 0;
+    char seatName[48] = "";                                // the machine you sit in when it has no bed this knows
+    unsigned seatVt = 0;
     int materials = 0;
     char material[32][24] = {};
     // the rock job
-    int queued = 0, done = 0, failed = 0;
-    char note[160] = "";
+    int queued = 0;
+    char note[200] = "";
 };
 SRWLOCK g_snapLock = SRWLOCK_INIT;
 Snap g_snap;
 
 void Note(const char* fmt, ...) {
-    char t[160];
+    char t[200];
     va_list a; va_start(a, fmt); vsnprintf(t, sizeof t, fmt, a); va_end(a);
     AcquireSRWLockExclusive(&g_snapLock); strcpy(g_snap.note, t); ReleaseSRWLockExclusive(&g_snapLock);
 }
 
 // ---- main thread
-std::vector<game::Rock> g_queue;                           // rocks still to shoot
+std::vector<game::Rock> g_queue;                           // rocks still to shoot (the nearest at the back)
 int g_done = 0, g_failed = 0, g_logged = 0;
 std::size_t g_rocksBefore = 0;
+float g_jobRadius = 0;
 int g_tick = 0;
 
 bool PlayerAt(std::uintptr_t s, game::V3& p) {
@@ -98,32 +104,54 @@ bool Target(std::uintptr_t s, game::Bed& bed, std::uintptr_t& seat) {
     return found;
 }
 
-void StartGravel(std::uintptr_t s, float radius, int maxRocks) {
+const char* KindOf(const game::Rock& r) { return r.moving ? "moving" : r.emerged ? "out" : "in ground"; }
+
+void StartGravel(std::uintptr_t s, float radius, int maxRocks, bool bedded) {
     if (game::Guest(s)) { Note("In someone else's game the host decides: nothing was changed."); return; }
     game::V3 me;
     if (!PlayerAt(s, me)) { Note("Where you are is not known yet."); return; }
     std::vector<game::Rock> found(static_cast<std::size_t>(maxRocks));
-    int total = 0;
-    int got = game::LooseRocksNear(s, me, radius, found.data(), maxRocks, &total);
-    found.resize(std::size_t(got));
-    g_queue.assign(found.rbegin(), found.rend());           // the nearest is taken first (from the back)
+    int total = 0; game::RockTally t;
+    int got = game::RocksNear(s, me, radius, bedded, found.data(), maxRocks, &total, &t);
+    found.resize(static_cast<std::size_t>(got));
+    g_queue.assign(found.rbegin(), found.rend());
     g_done = g_failed = g_logged = 0;
+    g_jobRadius = radius;
     g_rocksBefore = game::RockCount(s);
-    ml->Log(MOD, "rocks to gravel: %d loose rock(s) within %.0f m of (%.1f, %.1f, %.1f), %d taken; %zu rocks on the site",
-            total, radius, me.x, me.y, me.z, got, g_rocksBefore);
-    if (!got) Note("No loose rocks within %.0f m.", radius);
-    else Note("Turning %d loose rock(s) into gravel...", got);
+    ml->Log(MOD, "rocks to gravel: within %.0f m of (%.1f, %.1f, %.1f): %d moving, %d out of the ground, %d in it%s; "
+            "%d taken; %zu rocks on the site", radius, me.x, me.y, me.z, t.moving, t.out, t.bedded,
+            bedded ? " (in-ground ones included)" : "", got, g_rocksBefore);
+    for (int i = 0; i < got && i < 5; ++i) {
+        const game::Rock& r = found[static_cast<std::size_t>(i)];
+        ml->Log(MOD, "  rock %u at (%.1f, %.1f, %.1f), %.2f m3, half %.2f %.2f %.2f, %s, %.1f m away", r.body, r.pos.x, r.pos.y,
+                r.pos.z, r.volume, r.half[0], r.half[1], r.half[2], KindOf(r), std::sqrt(game::Dist2(r.pos, me)));
+    }
+    if (!got) Note("No rocks to break within %.0f m.", radius);
+    else Note("Turning %d rock(s) into gravel...", got);
 }
 
-void Requeue(std::uintptr_t s);
+// a rock's list number shifts when the game takes one out: find each queued rock again by its body before its shot
+void Requeue(std::uintptr_t s) {
+    if (g_queue.empty()) return;
+    game::V3 me;
+    if (!PlayerAt(s, me)) return;
+    std::vector<game::Rock> all(4096);
+    int total = 0;
+    int got = game::RocksNear(s, me, g_jobRadius + 30.0, true, all.data(), int(all.size()), &total, nullptr);
+    std::vector<game::Rock> keep;
+    for (auto& q : g_queue)
+        for (int i = 0; i < got; ++i)
+            if (all[std::size_t(i)].body == q.body) { keep.push_back(all[std::size_t(i)]); break; }
+    g_queue.swap(keep);                                     // the missing ones went already (a neighbour's shot took them)
+}
 
 void StepGravel(std::uintptr_t s) {
     // a few shots a tick: each is a small blast, and many at once can stall a frame
     for (int k = 0; k < 2; ++k) {
-        Requeue(s);                                         // the list moves when a rock goes: find each again first
+        Requeue(s);
         if (g_queue.empty()) break;
         game::Rock r = g_queue.back(); g_queue.pop_back();
-        char why[160];
+        char why[200];
         if (game::RockToGravel(s, r, why, sizeof why)) {
             ++g_done;
             if (g_logged < 5) { ml->Log(MOD, "rocks to gravel: %s", why); ++g_logged; }
@@ -144,46 +172,21 @@ void StepGravel(std::uintptr_t s) {
     }
 }
 
-// a rock's list number shifts when the game takes one out: find each queued rock again by its body before its shot
-void Requeue(std::uintptr_t s) {
-    if (g_queue.empty()) return;
-    std::size_t n = game::RockCount(s);
-    std::vector<game::Rock> all(std::size_t(n < 4096 ? n : 4096) + 1);
-    // everything queued was within the job's radius of the player: look a little wider in case they walked
-    game::V3 me;
-    if (!PlayerAt(s, me)) return;
-    float radius;
-    AcquireSRWLockShared(&g_askLock); radius = g_ask.radius; ReleaseSRWLockShared(&g_askLock);
-    int total = 0;
-    int got = game::LooseRocksNear(s, me, radius + 30.0, all.data(), int(all.size()), &total);
-    for (auto& q : g_queue) {
-        bool seen = false;
-        for (int i = 0; i < got; ++i)
-            if (all[std::size_t(i)].body == q.body) { q = all[std::size_t(i)]; seen = true; break; }
-        if (!seen) q.body = 0xFFFFFFFFu;                     // gone already (broken by a neighbour's shot)
-    }
-    std::vector<game::Rock> keep;
-    for (auto& q : g_queue) if (q.body != 0xFFFFFFFFu) keep.push_back(q);
-    g_queue.swap(keep);
-}
-
 void DoFill(std::uintptr_t s, const char* material, float m3) {
     game::Bed bed; std::uintptr_t seat = 0;
-    if (!Target(s, bed, seat)) { Note("No bed here: sit in a hook truck with a tipper box, or stand by one."); return; }
+    if (!Target(s, bed, seat)) { Note("No bed here: drive a hauler or a hook truck with a tipper box, or stand by one."); return; }
     int mi = game::MaterialIndex(s, material);
     if (mi < 0) { Note("This site has no material called %s.", material); return; }
     char name[48] = "?"; game::MachineName(bed.box ? bed.box : bed.machine, name, sizeof name);
-    char why[160];
-    double before = game::Aboard(s, bed);
+    char why[200];
     double laid = game::FillBed(s, bed, mi, m3, why, sizeof why);
-    double after = game::Aboard(s, bed);
-    ml->Log(MOD, "fill bed: %s %s, %.1f m3 of %s asked: %s; aboard %.2f -> %.2f m3", bed.kind, name, m3, material, why, before, after);
+    ml->Log(MOD, "fill bed: %s %s, %.1f m3 of %s asked: %s", game::BedName(bed.kind), name, m3, material, why);
     if (laid < 0) { Note("Not filled: %s.", why); return; }
-    char t[128];
-    if (laid < 0.01) snprintf(t, sizeof t, "%s is full", name);
+    char t[160];
+    if (laid < 0.01) snprintf(t, sizeof t, "Nothing went into %s: it is full, or not yours", name);
     else snprintf(t, sizeof t, "%.1f m3 of %s in %s", laid, material, name);
     ml->Toast(t);
-    Note("%s (%.1f m3 aboard now).", t, after);
+    Note("%s.", t);
 }
 
 void Refresh(std::uintptr_t s) {
@@ -195,23 +198,22 @@ void Refresh(std::uintptr_t s) {
     if (n.site) {
         n.guest = game::Guest(s);
         n.rocks = int(game::RockCount(s));
-        n.radius = radius;
         game::V3 me;
         n.pos = PlayerAt(s, me);
-        if (n.pos) { game::Rock tmp[1]; game::LooseRocksNear(s, me, radius, tmp, 1, &n.looseNear); }
+        if (n.pos) { game::Rock tmp[1]; int total = 0; game::RocksNear(s, me, radius, false, tmp, 1, &total, &n.around); }
         game::Bed bed; std::uintptr_t seat = 0;
         if (Target(s, bed, seat)) {
             n.bed = true; n.fillable = bed.fillable;
             game::MachineName(bed.box ? bed.box : bed.machine, n.bedName, sizeof n.bedName);
-            snprintf(n.bedKind, sizeof n.bedKind, "%s", bed.kind);
+            snprintf(n.bedKind, sizeof n.bedKind, "%s", game::BedName(bed.kind));
             n.aboard = game::Aboard(s, bed);
         }
-        if (seat && !n.bed) { game::MachineName(seat, n.nearName, sizeof n.nearName); n.nearVt = game::VtableRva(seat); }
+        if (seat && !n.bed) { game::MachineName(seat, n.seatName, sizeof n.seatName); n.seatVt = game::VtableRva(seat); }
         n.materials = game::MaterialCount(s);
         if (n.materials > 32) n.materials = 32;
         for (int i = 0; i < n.materials; ++i) game::MaterialName(s, i, n.material[i], sizeof n.material[i]);
     }
-    n.queued = int(g_queue.size()); n.done = g_done; n.failed = g_failed;
+    n.queued = int(g_queue.size());
     AcquireSRWLockExclusive(&g_snapLock); g_snap = n; ReleaseSRWLockExclusive(&g_snapLock);
 }
 
@@ -223,7 +225,7 @@ void OnTick(uintptr_t site) {
     if (ml->KeyPressed(MOD, "rocks to gravel")) g_wantGravel = true;
     if (ml->KeyPressed(MOD, "fill bed")) g_wantFill = true;
 
-    if (g_wantGravel.exchange(false) && g_queue.empty()) StartGravel(site, ask.radius, ask.maxRocks);
+    if (g_wantGravel.exchange(false) && g_queue.empty()) StartGravel(site, ask.radius, ask.maxRocks, ask.bedded);
     if (!g_queue.empty()) StepGravel(site);
     if (g_wantFill.exchange(false)) DoFill(site, ask.material, ask.m3);
 
@@ -246,6 +248,43 @@ void Line(const char* label, const char* value, bool red = false) {
     ImGui::Dummy(ImVec2(full, h));
 }
 
+// small text wrapped at whole words (the game's ImGui breaks inside words at this size)
+void Wrapped(const char* text, ImU32 col = paper::kMuted) {
+    paper::Font f(paper::fLabel, paper::kSmall);
+    const float full = ImGui::GetContentRegionAvail().x;
+    ImGui::PushStyleColor(ImGuiCol_Text, col);
+    const char* p = text;
+    char line[256];
+    while (*p) {
+        size_t len = 0, fit = 0;
+        const char* q = p;
+        while (true) {
+            const char* w = q; while (*w && *w != ' ') ++w;                 // the next word ends at w
+            size_t cand = size_t(w - p);
+            if (cand >= sizeof line) break;
+            memcpy(line, p, cand); line[cand] = 0;
+            if (fit && ImGui::CalcTextSize(line).x > full) break;
+            fit = cand; len = cand;
+            if (!*w) break;
+            q = w + 1;
+        }
+        if (!fit) { len = strlen(p) < sizeof line - 1 ? strlen(p) : sizeof line - 1; }
+        memcpy(line, p, len); line[len] = 0;
+        ImGui::TextUnformatted(line);
+        p += len;
+        while (*p == ' ') ++p;
+    }
+    ImGui::PopStyleColor();
+}
+
+bool WideButton(const char* label, bool on, const char* offWhy, bool red = true) {
+    ImGui::BeginDisabled(!on);
+    bool hit = paper::Button(label, ImVec2(ImGui::GetContentRegionAvail().x, 0), false);
+    ImGui::EndDisabled();
+    if (!on && offWhy) Wrapped(offWhy, red ? paper::kRed : paper::kMuted);
+    return hit && on;
+}
+
 void OnFrame(uintptr_t) {
     if (!g_open) { if (g_mouse) { ml->FreeMouse(MOD, 0); g_mouse = false; } return; }
     MLImGui g;
@@ -261,7 +300,7 @@ void OnFrame(uintptr_t) {
 
     const float k = paper::S();
     ImGui::SetNextWindowPos(ImVec2(60 * k, 140 * k), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(420 * k, 0), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(440 * k, 0), ImGuiCond_Always);
     const ImGuiWindowFlags fl = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings;
     if (ImGui::Begin("##trainer_plus", nullptr, fl)) {
@@ -270,33 +309,39 @@ void OnFrame(uintptr_t) {
         char tip[48]; snprintf(tip, sizeof tip, "Close (%s)", key[0] ? key : "no key");
         if (paper::Title("TRAINER PLUS", tip)) g_open = false;
 
-        if (!g_ok) { paper::Note(game::Status()); }
-        else if (!s.site) { paper::Note("Load into a site to use this."); }
+        if (!g_ok) Wrapped(game::Status(), paper::kRed);
+        else if (!s.site) Wrapped("Load into a site to use this.");
         else {
-            if (s.guest) paper::Dim("Someone else's game: the host decides, nothing here changes it.", paper::kRed);
+            if (s.guest) Wrapped("Someone else's game: the host decides, nothing here changes it.", paper::kRed);
 
             // ---- rocks
             paper::Sub("Rocks to gravel");
             paper::Slider("##radius", "Radius", &ask.radius, 2, 60, "%.0f m");
             float mx = float(ask.maxRocks);
             if (paper::Slider("##max", "At most", &mx, 1, 200, "%.0f rocks")) ask.maxRocks = int(mx + 0.5f);
-            char v[48];
-            snprintf(v, sizeof v, "%d", s.looseNear); Line("Loose rocks within reach", v);
+            char v[64];
+            snprintf(v, sizeof v, "%d", s.around.out + s.around.moving); Line("Broken rocks (out of the ground)", v);
+            snprintf(v, sizeof v, "%d", s.around.bedded); Line("Rocks still in the ground", v);
+            static const char* const both[] = { "Broken ones only", "Also in the ground" };
+            int pick = paper::ButtonRow(both, ask.bedded ? 1 : 0, 100);
+            if (pick >= 0) ask.bedded = pick == 1;
+            const int targets = s.around.out + s.around.moving + (ask.bedded ? s.around.bedded : 0);
             const bool busy = s.queued > 0;
-            ImGui::BeginDisabled(s.guest || busy || s.looseNear == 0);
-            if (paper::Button(busy ? "Working..." : "Turn them to gravel", ImVec2(ImGui::GetContentRegionAvail().x, 0), false))
-                g_wantGravel = true;
-            ImGui::EndDisabled();
-            paper::Note("Loose rocks are the ones blasted, broken or dug out. Each is broken by the crusher's own "
-                        "rock shot with the blast's gravel share at 100 %, so it comes apart as gravel.");
+            char why[96] = "";
+            if (s.guest) snprintf(why, sizeof why, "Only the host can do this.");
+            else if (busy) snprintf(why, sizeof why, "Working: %d left...", s.queued);
+            else if (!targets) snprintf(why, sizeof why, "No rocks of that kind within %.0f m.", ask.radius);
+            if (WideButton("Turn them to gravel", !s.guest && !busy && targets > 0, why, !busy)) g_wantGravel = true;
+            Wrapped("Each rock is broken by the crusher's own rock shot with the blast's gravel share at 100 %, "
+                    "so it should come apart as gravel. Try a few first.");
 
             // ---- fill
             paper::Sub("Fill a bed");
             if (s.bed) {
-                snprintf(v, sizeof v, "%s", s.bedName); Line(s.bedKind[0] ? s.bedKind : "bed", v);
+                Line(s.bedKind, s.bedName);
                 if (s.aboard >= 0) { snprintf(v, sizeof v, "%.1f m3", s.aboard); Line("Aboard now", v); }
-            } else if (s.nearName[0]) {
-                snprintf(v, sizeof v, "%s (+0x%X)", s.nearName, s.nearVt); Line("No known bed on", v, true);
+            } else if (s.seatName[0]) {
+                snprintf(v, sizeof v, "%s (+0x%X)", s.seatName, s.seatVt); Line("No known bed on", v, true);
             } else Line("Bed", "none near", true);
 
             // the materials, as buttons that wrap
@@ -305,35 +350,34 @@ void OnFrame(uintptr_t) {
             for (int i = 0; i < s.materials; ++i) {
                 if (!s.material[i][0]) continue;
                 float w = paper::ButtonW(s.material[i], paper::kCaps * 0.8f);
-                if (x > 0 && x + gap + w <= full) ImGui::SameLine(0, gap); else x = 0;
+                if (x > 0 && x + gap + w <= full) { ImGui::SameLine(0, gap); x += gap + w; } else x = w;
                 ImGui::PushID(i);
                 if (paper::Button(s.material[i], ImVec2(w, 0), !_stricmp(s.material[i], ask.material), paper::kCaps * 0.8f, std::floor(24 * k)))
                     snprintf(ask.material, sizeof ask.material, "%s", s.material[i]);
                 ImGui::PopID();
-                x += (x > 0 ? gap : 0) + w;
             }
             paper::Slider("##m3", "Amount", &ask.m3, 0.5f, 40, "%.1f m3");
-            ImGui::BeginDisabled(s.guest || !s.bed || !s.fillable);
             char b[64]; snprintf(b, sizeof b, "Fill with %s", ask.material);
-            if (paper::Button(b, ImVec2(ImGui::GetContentRegionAvail().x, 0), false)) g_wantFill = true;
-            ImGui::EndDisabled();
-            if (s.bed && !s.fillable) paper::Note("This kind of bed cannot be filled yet (only a hook truck's tipper box).");
-            else paper::Note("Sit in a hook truck carrying a tipper box, or stand next to one. The game stops at a full bed.");
+            why[0] = 0;
+            if (s.guest) snprintf(why, sizeof why, "Only the host can do this.");
+            else if (!s.bed) snprintf(why, sizeof why, "Drive a hauler or a hook truck with a tipper box, or stand by one.");
+            else if (!s.fillable) snprintf(why, sizeof why, "A %s cannot be filled yet.", s.bedKind);
+            if (WideButton(b, !s.guest && s.bed && s.fillable, why)) g_wantFill = true;
+            Wrapped("The game's own fill: it stops when the bed is full, and only fills a machine of yours.");
         }
-        if (s.note[0]) { paper::Rule(); paper::Note(s.note); }
+        if (s.note[0]) { paper::Rule(); Wrapped(s.note, paper::kInk); }
         paper::KeepOnScreen();
     }
     ImGui::End();
 
-    // settings: kept when a slider is let go or a choice changes
+    // settings: kept once a slider is let go or a choice changes
     if (memcmp(&ask, &before, sizeof ask)) {
         AcquireSRWLockExclusive(&g_askLock); g_ask = ask; ReleaseSRWLockExclusive(&g_askLock);
-        if (!ImGui::IsMouseDown(0)) {
-            SaveF("radius", ask.radius, "%.0f"); SaveF("max rocks", float(ask.maxRocks), "%.0f");
-            SaveF("fill m3", ask.m3, "%.1f"); ml->SetSetting(MOD, "fill material", ask.material);
-        }
-    } else if (ImGui::IsMouseReleased(0)) {
+    }
+    if (ImGui::IsMouseReleased(0)) {
         SaveF("radius", ask.radius, "%.0f"); SaveF("max rocks", float(ask.maxRocks), "%.0f"); SaveF("fill m3", ask.m3, "%.1f");
+        ml->SetSetting(MOD, "fill material", ask.material);
+        ml->SetSetting(MOD, "include rocks in the ground", ask.bedded ? "true" : "false");
     }
 }
 }  // namespace
@@ -351,6 +395,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID) {
     Ask a;
     a.radius = SettingF("radius", 15, 2, 60);
     a.maxRocks = int(SettingF("max rocks", 40, 1, 200));
+    a.bedded = SettingB("include rocks in the ground", false);
     a.m3 = SettingF("fill m3", 6, 0.5f, 40);
     ml->Setting(MOD, "fill material", a.material, sizeof a.material);
     if (!a.material[0]) strcpy(a.material, "gravel");
