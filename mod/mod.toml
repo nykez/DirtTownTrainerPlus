@@ -1,0 +1,47 @@
+# Trainer Plus: extra tools next to the Dirt Town Trainer. F11 opens its sheet.
+#   trainer_plus.dll   the code; the Mod Loader starts it with the game
+name = "Trainer Plus"
+version = "0.1.0"
+author = "nykez"
+description = "Turns loose rocks around you into gravel and fills a truck's bed with any material. F11 opens it."
+loader = "2.0"
+enabled = true
+# the game routines it calls are at addresses of this build only: on another build the loader leaves it off
+game = ["9b728dc85f75"]
+needs = ["trainer_plus.dll"]
+events = ["tick", "frame"]
+
+[[setting]]
+name = "menu"
+default = "F11"
+help = "Opens and closes the Trainer Plus sheet."
+
+[[setting]]
+name = "rocks to gravel"
+default = "none"
+help = "Turns every loose rock within the radius around you into gravel, without opening the sheet."
+
+[[setting]]
+name = "fill bed"
+default = "none"
+help = "Fills the bed you drive (or the nearest one) with the chosen material, without opening the sheet."
+
+[[setting]]
+name = "radius"
+default = 15
+help = "Rocks to gravel: how far around you, in metres (2 to 60)."
+
+[[setting]]
+name = "max rocks"
+default = 40
+help = "Rocks to gravel: at most this many rocks per press (1 to 200)."
+
+[[setting]]
+name = "fill material"
+default = "gravel"
+help = "Fill bed: the material's name as the game's materials.toml has it (gravel, sand, dirt, topsoil, clay, rock, quartz_gravel ...)."
+
+[[setting]]
+name = "fill m3"
+default = 6
+help = "Fill bed: how many cubic metres to lay (0.5 to 40). The game stops when the bed is full."
