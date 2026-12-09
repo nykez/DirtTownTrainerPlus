@@ -51,6 +51,9 @@ right away, no restart.
 
 ## Multiplayer
 
+> [!WARNING]
+> This was built for singleplayer and probably doesn't work 100% in multiplayer. Use it there at your own risk.
+
 - If you're a guest in someone else's game, it won't do anything. The host is in charge.
 - If you're hosting, breaking rocks goes through the same code as normal blasting, so it should sync to everyone
   (not tested with other players yet).

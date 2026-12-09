@@ -46,6 +46,7 @@ SETTINGS
   Keys are written like F11, Ctrl+G, Alt+B, PageUp, "none" for no key.
 
 MULTIPLAYER
+  Built for singleplayer: it probably doesn't work 100% in multiplayer. Use it there at your own risk.
   As a guest in someone else's game nothing is changed (the host decides). As the host, Break rocks
   works (the game sends its rock shots to the other players); Fill a bed is off in any game with
   other players, because nothing says that fill reaches their games.
