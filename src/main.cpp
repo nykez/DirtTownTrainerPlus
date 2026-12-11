@@ -1,4 +1,4 @@
-// Trainer Plus: a code mod for the Dirt Town Mod Loader 2.0, next to the Dirt Town Trainer.
+// Trainer Plus: a code mod for the Dirt Town Mod Loader (2.0 or newer), next to the Dirt Town Trainer.
 //
 //   Rocks to gravel   every rock out of the ground within a radius of you is broken by the game's own rock shot (the
 //                     one the crusher's jaw fires) with the blast's gravel share at 1, so it comes apart as gravel
@@ -83,9 +83,14 @@ std::size_t g_rocksBefore = 0;
 float g_jobRadius = 0;
 int g_tick = 0;
 
+// where you are: the machine you drive, or your figure on foot, asked with this build's own position slot. The
+// loader's PlayerPos asks vtable slot 22, which on 5c25db8fe242 is no longer the position (it moved to 23), so on
+// that build it answers (0, 0, 0) wherever you stand. It is only the fallback here, and the origin is no answer.
 bool PlayerAt(std::uintptr_t s, game::V3& p) {
+    const std::uintptr_t m = ml->Controlled(s);
+    if (m && game::MachinePos(m, p)) return true;
     double v[3];
-    if (!ml->PlayerPos(s, v)) return false;
+    if (!ml->PlayerPos(s, v) || (v[0] == 0 && v[1] == 0 && v[2] == 0)) return false;
     p = { v[0], v[1], v[2] };
     return true;
 }
@@ -399,10 +404,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID) {
     DisableThreadLibraryCalls(h);
     if (!(ml = MLBind())) return TRUE;                     // no Mod Loader 2.0: do nothing
     // the game's build: by the loader's own word when it has it (API 3), and by the routines' bytes always
-    if (ml->version >= 3 && ml->game_id && ml->game_id[0] && strcmp(ml->game_id, game::kBuild))
-        ml->Log(MOD, "this is game build %s, not %s: everything stays off", ml->game_id, game::kBuild);
-    else g_ok = game::Init(ml->game);
+    g_ok = game::Init(ml->game, ml->version >= 3 ? ml->game_id : nullptr);
     ml->Log(MOD, "%s", game::Status());
+    // in a game with others, and who hosts: by the loader's own word when it has it (API 5, loader 2.3.1)
+    if (ml->version >= 5 && ml->Session) game::UseSession(ml->Session);
 
     Ask a;
     a.radius = SettingF("radius", 15, 2, 60);
@@ -419,4 +424,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID) {
     ml->Log(MOD, "tick %s, frame %s; %s opens the sheet", t ? "on" : "NOT available", f ? "on" : "NOT available",
             key[0] ? key : "(no key)");
     return TRUE;
+}
+
+// the loader's hot reload (2.4.0, modder mode) calls this before it frees this build: give the mouse back
+extern "C" __declspec(dllexport) void MLUnload(void) {
+    if (ml && g_mouse) ml->FreeMouse(MOD, 0);
+    g_mouse = false;
 }

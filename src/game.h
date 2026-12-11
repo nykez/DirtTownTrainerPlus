@@ -1,24 +1,34 @@
-// Everything Trainer Plus knows about Dirt Town 0.1.0 build 9b728dc85f75 (Steam public, 2026-12-08).
+// Everything Trainer Plus knows about Dirt Town, one column per game build (game.cpp, kBuilds):
+//   5c25db8fe242   0.2.0, Steam public and staging from 2026-12-10
+//   9b728dc85f75   0.1.0, Steam public 2026-12-07 .. 2026-12-10
 //
 // The site ("s" below) is the object the Mod Loader hands to the tick and frame events; the Dirt Town Trainer calls
 // it the session. Every address here was found by reading dirttown.exe and is checked before it is used: each game
-// routine's first 16 bytes must be what this build has (game.cpp, kRoutines), else that feature stays off.
+// routine's first 16 bytes must be what the build has (game.cpp), else everything stays off.
 //
-// Where the numbers come from:
+// Where the numbers come from (9b728 addresses; game.cpp has each build's):
 //   rocks     the game's "needle: rock ..." log line (dirttown.exe+0x10E4500) prints each rock's fields;
 //             the crusher's jaw (+0xDD4860) breaks a rock with a "rock shot" through +0xD13890
 //   beds      the Mod Loader's src/kit_stable.cpp (its fill test helper uses the game's own bed fill, +0x19D0C00)
 //   bodies    the Mod Loader's src/kit_stable.cpp (Jolt, double precision)
+// and for 5c25 the same routines found again by their log lines and code, the site's fields by the code that reads
+// them (and the Dirt Town Trainer 1.5.4 and Mod Loader 2.4.0 tables for the ones they share).
 #pragma once
 #include <cstdint>
 #include <cstddef>
 
 namespace game {
     // ---- the build
-    constexpr const char* kBuild = "9b728dc85f75";
-    bool Init(const std::uint8_t* exe);      // checks every routine once; false: this is not the build (all off)
+    const char* Builds();                    // the builds this knows, for messages
+    // picks the column of build `id` (the loader's game_id; null or "": the column whose routines all match) and
+    // checks every routine once; false: not a build this knows, or its code differs (all off)
+    bool Init(const std::uint8_t* exe, const char* id);
     bool Ready();                            // Init succeeded
     const char* Status();                    // what Init found, for the sheet and the log
+    // the loader's Session (API 5, loader 2.3.1): in a game with others, and this game's player number (0: the host).
+    // When given, Guest and Networked ask it instead of reading the site.
+    using SessionFn = int (*)(int* player);
+    void UseSession(SessionFn fn);
 
     // ---- guarded memory
     bool CopyIn(std::uintptr_t addr, void* dst, std::size_t n);
@@ -74,7 +84,9 @@ namespace game {
     // The game fills a bed itself when a site file says fill_m3: dirttown.exe+0x118EF70 for a hauler,
     // +0x118F470 for a hook truck's tipper box, both (site, machine, material, m3). They lay the grains, wake the
     // bed's bodies, add to the site's tonnage and write a line in the game's log. They fill only a bed of yours.
-    enum class BedKind { None, Hauler, Tipper, Trailer };
+    // From 5c25 a machine tells its bed itself (a virtual "bed info": the hauler's, and the beds of the game's own
+    // format-2 mod machines), and the hauler fill fills any machine that has one: Bed is such a machine.
+    enum class BedKind { None, Hauler, Tipper, Trailer, Bed };
     struct Bed {
         std::uintptr_t machine = 0;          // what you pointed at
         std::uintptr_t box = 0;              // what holds the load (a hook truck's box is its own machine)

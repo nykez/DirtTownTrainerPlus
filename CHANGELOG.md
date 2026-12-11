@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0 - 2026-12-11
+
+Runs on Dirt Town 0.2.0 build 5c25db8fe242 (Steam public and staging since 2026-12-10). 0.1.0 9b728dc85f75 still
+works. Tested with the Dirt Town Mod Loader 2.4.0.
+
+- Every game address now comes from a table with one column per game build. The mod picks the column for the build
+  the loader reports, and checks each game routine's first bytes before it calls it.
+- Your position is read with the build's own machine position slot. Loader 2.4.0's `PlayerPos` reads the old
+  slot, which on 5c25db8fe242 gives (0, 0, 0) wherever you stand. That made Break rocks work around the map origin.
+- Fill a bed: on 0.2.0 the hauler fill also takes the beds of the game's own format-2 mod machines. It asks each
+  machine for its bed, the same way the game does.
+- With loader 2.3.1 or newer, the multiplayer checks use the loader's `Session` instead of reading the site.
+- Supports the loader's hot reload (2.4.0, modder mode): `MLUnload` gives the mouse back.
+- The bundled loader SDK header is now the 2.4.0 one (API 5).
+
+### Install
+
+Needs the [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader) (tested with 2.4.0). Download
+`DirtTownTrainerPlus-0.3.0.zip` below and drag its `mods` folder into the Dirt Town folder (Steam: right-click
+Dirt Town > Manage > Browse local files). Replace the old `mods\trainer_plus` when asked. F11 in a site.
+
 ## 0.2.1 - 2026-12-08
 
 - On foot, the menu no longer says "No known bed on walker" in red: it just says no bed is near.

@@ -10,10 +10,11 @@ Extra tools for Dirt Town, on a paper sheet in the game's own look. F11 in a sit
                 drive, or a hook truck's tipper box, is filled with it the game's own way.
 
 WHAT YOU NEED
-  - Dirt Town 0.1.0, game build 9b728dc85f75 (the Steam public branch, December 2026). The build is
-    on the main menu and on line 2 of Dirt Town\mods\modloader.log. On any other build the mod stays
-    off and tells you so; it changes nothing.
-  - The Dirt Town Mod Loader (version.dll next to dirttown.exe), tested with 2.0.4:
+  - Dirt Town 0.2.0, game build 5c25db8fe242 (the Steam public and staging branches, December 2026),
+    or the older 0.1.0 build 9b728dc85f75. The build is on the main menu and on line 2 of
+    Dirt Town\mods\modloader.log. On any other build the mod stays off and tells you so; it changes
+    nothing.
+  - The Dirt Town Mod Loader (version.dll next to dirttown.exe), tested with 2.4.0:
     https://github.com/veilednet/DirtTownModLoader
   - Windows 10 or 11, 64-bit. Nothing else to install.
   The Dirt Town Trainer is not needed. Both run side by side.

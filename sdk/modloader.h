@@ -25,7 +25,7 @@
 //          }
 //
 // Everything here is plain C so any compiler can use it. Callbacks run on the game's threads: keep them short, and
-// catch your own faults (__try / __except) — the loader guards each call too and turns a mod off after a few faults.
+// catch your own faults (__try / __except): the loader guards each call too and turns a mod off after a few faults.
 #pragma once
 #include <stdint.h>
 
@@ -33,9 +33,11 @@
 extern "C" {
 #endif
 
-#define ML_API_VERSION 3                                 // MLApi below; a newer loader keeps every older version
+#define ML_API_VERSION 5                                 // MLApi below; a newer loader keeps every older version
                                                          // 1: loader 2.0.0-2.0.2   2: 2.0.3, adds HookCall
                                                          // 3: 2.0.4, adds game_id, game_version, steam_branch, engine
+                                                         // 4: 2.3.0, adds luau, LuauFunction
+                                                         // 5: 2.3.1, adds Session
 
 // ---- events (mod.toml events = [...] uses the names in quotes)
 typedef enum MLEvent {
@@ -67,7 +69,7 @@ typedef struct MLCard {
 } MLCard;
 
 // ---- the game's Dear ImGui (1.92.9 docking), for a mod that draws its own windows in ML_FRAME. Build with the same
-// Dear ImGui and the loader's imconfig (sdk/README), then each frame:
+// Dear ImGui and the loader's imconfig (docs/CODE_MODS.md), then each frame:
 //     MLImGui g; if (!ml->ImGui(&g)) return;
 //     ImGui::SetCurrentContext((ImGuiContext*)g.context);   (once: ImGui::SetAllocatorFunctions(g.alloc, g.free, g.user))
 typedef struct MLImGui {
@@ -85,7 +87,7 @@ typedef struct MLImGui {
 
 typedef struct MLApi {
     int version;                                          // ML_API_VERSION of this table
-    const char* loader_version;                           // "2.0.0"
+    const char* loader_version;                           // "2.2.0"
     uint8_t* game;                                        // dirttown.exe in memory (its base)
 
     // write a line to mods\modloader.log: "<mod>: <text>"
@@ -134,7 +136,63 @@ typedef struct MLApi {
     // 1: the loader's own game changes are in (this game_id is one the loader is made for), so events fire and mod
     // machines and the spawner work. 0: another build: only files, maps and HookCall work, events never fire.
     int engine;
+
+    // ---- version 4 (loader 2.3.0). Only read these when version >= 4.
+
+    // The game's own Luau (the scripts of official-format mods), found by the loader on any game build: null when
+    // it was not found. A code mod adds Luau functions with LuauFunction; MLLuau below is the C API to write them.
+    const struct MLLuau* luau;
+    // Add a function every mod script gets, as lib.name (lib "loader" or a table of your own, made when missing;
+    // the game's own globals and the loader's libraries cannot be replaced). Call it from DllMain: scripts made
+    // after the call get it. fn is a lua_CFunction: int fn(lua_State* L), its results pushed, their count returned.
+    int (*LuauFunction)(const char* mod, const char* lib, const char* name, int (*fn)(void* L));
+
+    // ---- version 5 (loader 2.3.1). Only read these when version >= 5.
+
+    // Multiplayer. 1 while this game is in a session (hosting or joined), 0 in single player. *player (may be null)
+    // gets this game's player number in it: 0 is the host. Only the host's game owns the site: money, the shop,
+    // jobs, the weather and the ground written on a guest's game stay on that game alone and the players' worlds
+    // drift apart, so a code mod that changes the world does it only when Session(&p) == 0 || p == 0.
+    // Everyone in a session needs the same mods (the game compares official-format mods file for file).
+    int (*Session)(int* player);
+    // Which player's game simulates this machine: its driver's, the host's when nobody drives it (0 in single player;
+    // -1 unknown, -2 not on the site). Only that game runs its step() and its state streams from there to the others,
+    // so only that game moves it, puts it down or writes its joints. Keep a machine's own state in its joints: they
+    // reach every player with the machine and come back on a join or a hand-over, where script variables reset.
+    int (*Simulator)(uintptr_t site, uintptr_t machine);
 } MLApi;
+
+// ---- the game's Luau C API (Luau's lua.h / lualib.h, same meaning, L is a lua_State*). Raise errors with
+// luaL_error as the LAST thing your function does, with no C++ objects alive in it (Luau unwinds through you).
+#define ML_LUA_GLOBALSINDEX (-10002)
+typedef struct MLLuau {
+    int (*gettop)(void* L);
+    void (*settop)(void* L, int idx);
+    int (*type)(void* L, int idx);                        // 0 nil 1 boolean 2 lightuserdata 3 number 4 vector 5 string ...
+    const char* (*typename_)(void* L, int t);
+    void (*pushvalue)(void* L, int idx);
+    void (*pushnil)(void* L);
+    void (*pushnumber)(void* L, double n);
+    void (*pushinteger)(void* L, int n);
+    void (*pushboolean)(void* L, int b);
+    void (*pushstring)(void* L, const char* s);
+    void (*pushlstring)(void* L, const char* s, size_t len);
+    void (*pushvector)(void* L, float x, float y, float z);
+    void (*pushcclosurek)(void* L, int (*fn)(void*), const char* debugname, int nup, void* cont);
+    void (*createtable)(void* L, int narr, int nrec);
+    void (*getfield)(void* L, int idx, const char* k);
+    void (*setfield)(void* L, int idx, const char* k);
+    void (*rawget)(void* L, int idx);
+    void (*rawset)(void* L, int idx);
+    int (*toboolean)(void* L, int idx);
+    double (*checknumber)(void* L, int arg);
+    int (*checkinteger)(void* L, int arg);
+    const char* (*checklstring)(void* L, int arg, size_t* len);
+    void (*checktype)(void* L, int arg, int t);
+    void (*checkany)(void* L, int arg);
+    const char* (*tolstring)(void* L, int idx, size_t* len);   // luaL_tolstring: any value as text, pushed too
+    int (*error)(void* L, const char* fmt, ...);          // luaL_error: does not return
+} MLLuau;
 
 // version.dll exports this; MLBind below finds it
 typedef const MLApi* (*MLGetApiFn)(int version);

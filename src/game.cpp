@@ -8,59 +8,111 @@ namespace game {
 namespace {
     const std::uint8_t* g_exe = nullptr;
     bool g_ready = false;
-    char g_status[160] = "not checked yet";
+    char g_status[200] = "not checked yet";
+    SessionFn g_session = nullptr;
 
-    // ---- the site (offsets from the site object, build 9b728dc85f75)
-    constexpr std::uintptr_t kMaterials = 0x3090;       // std::vector<Material>, 0x170 each, std::string name first
-    constexpr std::uintptr_t kMaterialSize = 0x170;
-    constexpr std::uintptr_t kBodies = 0x48C0;          // Jolt BodyInterface; +0x28 -> physics holder, its +0x38 the system
-    constexpr std::uintptr_t kGravelShare = 0x59E0;     // rock.toml [blast] gravel_share (float, the blast block is +0x59D8)
-    constexpr std::uintptr_t kRocks = 0x11938;          // std::vector<Rock>, 0x480 each
-    constexpr std::uintptr_t kRockSize = 0x480;
-    constexpr std::uintptr_t kMachines = 0x14EE0;       // std::vector<Machine*>
-    constexpr std::uintptr_t kLocalPlayer = 0x153B4;    // int: 0 = the host (or alone)
-    constexpr std::uintptr_t kNetworked = 0x15A88;      // byte: a game with others
-    constexpr std::uintptr_t kContainers = 0x15DE0;     // std::vector<Container>, 0x360 each, +0x108 the load
-    constexpr std::uintptr_t kContainerSize = 0x360, kContainerLoad = 0x108;
+    // ---- the game routines Trainer Plus calls, and their first 16 bytes on a build
+    struct Code { std::uint32_t rva; std::uint8_t head[16]; };
+    enum { R_FILL_HAULER, R_FILL_TIPPER, R_ABOARD, R_SHOT, R_COUNT };
+    const char* const kRoutineNames[R_COUNT] = { "hauler fill", "tipper fill", "aboard", "rock shot" };
 
-    // inside a rock (the game's "needle: rock" log line, dirttown.exe+0x10E4500, prints these)
+    // ---- where a build keeps what this uses
+    struct Build {
+        const char* id;
+        Code routine[R_COUNT];
+        // the site (offsets from the site object)
+        std::uintptr_t materials, materialSize;    // std::vector<Material>, std::string name first
+        std::uintptr_t bodies;                     // Jolt BodyInterface; +0x28 -> physics holder, its +0x38 the system
+        std::uintptr_t gravelShare;                // rock.toml [blast] gravel_share (float, the blast block +8)
+        std::uintptr_t rocks, rockSize;            // std::vector<Rock>
+        std::uintptr_t machines;                   // std::vector<Machine*>
+        std::uintptr_t localPlayer;                // int: 0 = the host (or alone)
+        std::uintptr_t networked;                  // byte: a game with others
+        std::uintptr_t containers, containerSize, containerLoad;   // std::vector<Container>, its load (grains)
+        // the Jolt system's body manager { count, capacity, Body** }: [system + bodyMgr], and when bodyMgrLock
+        // [[system + bodyMgr] + 8] (from 5c25 the game goes through its body lock interface)
+        std::uintptr_t bodyMgr; bool bodyMgrLock;
+        int vtPosition;                            // the Machine vtable slot of its position (GCC: hidden return first)
+        // the machines that carry a load (vtables, as offsets into dirttown.exe; 0: none on this build)
+        std::uint32_t vtWalker, vtHauler, vtTipper, vtHooklift, vtTrailer;
+        std::uintptr_t haulerContainer;            // as the hauler fill reads it
+        std::uintptr_t hookBox;                    // hook truck: the box it carries (a machine)
+        std::uintptr_t tipContainer;               // as the tipper fill reads it
+        std::uintptr_t trailerContainer;
+        // the machine's "bed info" (vtable byte offset, the Machine default that says "no bed"); 0: not on this build.
+        // bedInfo(out, machine) fills 0x120 bytes: +0 the container (int), +0x100 a byte, 1 when there is a bed
+        std::uintptr_t vtBedInfo; std::uint32_t bedInfoNone;
+    };
+
+    const Build kBuilds[] = {
+        {
+            // Dirt Town 0.2.0, Steam public and staging from 2026-12-10 (Steam build 27290801). Next to 9b728: site fields
+            // moved, machine fields +0x220 (the tipper's +0x240), containers 0x340 now, the hauler fill rewritten around
+            // the machine's own bed info, the position getter one vtable slot down
+            "5c25db8fe242",
+            {
+                { 0x1133610, { 0x41, 0x55, 0x41, 0x54, 0x55, 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0x08, 0x02, 0x00, 0x00, 0xC4 } },
+                { 0x1133D60, { 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x55, 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xC0, 0x00, 0x00 } },
+                { 0x318810,  { 0x4C, 0x8B, 0x51, 0x20, 0x48, 0x8B, 0x51, 0x28, 0x49, 0x89, 0xC8, 0x4C, 0x39, 0xD2, 0x0F, 0x84 } },
+                { 0xCD5690,  { 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00, 0xC5, 0xFA, 0x10, 0x15, 0x0E, 0x3E } },
+            },
+            0x31D8, 0x170,          // materials (the fill's log line names them by these)
+            0x4A00,                 // bodies (the needle log, +0x1099A90, asks them for each rock's position)
+            0x5B50,                 // gravel share (the rock shot's crater routine +0xCCBDD0 reads it once, as a 0..1 share)
+            0x11BF0, 0x480,         // rocks (the needle log's list)
+            0x15770, 0x15C14, 0x16308,
+            0x16660, 0x340, 0x108,  // containers (both fills: index * 0x340 + [site + 0x16660], + 0x108)
+            0xF8, true,
+            23,
+            0x1DC36C0, 0x1DC3160, 0x1DC4600, 0x1DC48E0, 0,   // no trailer class with a container found on this build
+            0xFC0, 0x11A0, 0x15D4, 0,
+            0x190, 0x1A54B20,
+        },
+        {
+            // Dirt Town 0.1.0, Steam public 2026-12-07 .. 2026-12-10
+            "9b728dc85f75",
+            {
+                { 0x118EF70, { 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x55, 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0x98 } },
+                { 0x118F470, { 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x55, 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xC0, 0x00, 0x00 } },
+                { 0x278A10,  { 0x4C, 0x8B, 0x51, 0x20, 0x48, 0x8B, 0x51, 0x28, 0x49, 0x89, 0xC8, 0x4C, 0x39, 0xD2, 0x0F, 0x84 } },
+                { 0xD13890,  { 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00, 0xC5, 0xFA, 0x10, 0x15, 0xBA, 0xDC } },
+            },
+            0x3090, 0x170,
+            0x48C0,
+            0x59E0,
+            0x11938, 0x480,
+            0x14EE0, 0x153B4, 0x15A88,
+            0x15DE0, 0x360, 0x108,
+            0xD8, false,
+            22,
+            0x1D7F260, 0x1D7EDE0, 0x1D80080, 0x1D802C0, 0x1D7F970,
+            0xDA0, 0xF80, 0x1394, 0x1260,
+            0, 0,
+        },
+    };
+    const Build* g_b = &kBuilds[0];
+    bool g_ok[R_COUNT] = {};
+
+    // inside a rock (the game's "needle: rock" log line prints these; the same on every build so far)
     constexpr std::uintptr_t rBody = 0x00, rHalf = 0x10, rVolume = 0x20, rMaterial = 0x2C, rDynamic = 0x1BE, rEmerged = 0x2BC;
     // inside a Jolt body
     constexpr std::uintptr_t bPos = 0x00, bId = 0x80;
-    // a machine: vtable +0, std::string name +8, vtable slot 22 its position (GCC: hidden return first, then this)
-    constexpr int kVtPosition = 22;
 
-    // the machines that carry a load (vtable offsets) and where each keeps its bed's container number
-    constexpr std::uint32_t VT_WALKER = 0x1D7F260;                  // a player on foot
-    constexpr std::uint32_t VT_HAULER = 0x1D7EDE0, VT_TIPPER = 0x1D80080, VT_HOOKLIFT = 0x1D802C0, VT_TRAILER = 0x1D7F970;
-    constexpr std::uintptr_t kHaulerContainer = 0xDA0;              // as +0x118EF70 reads it
-    constexpr std::uintptr_t kHookBox = 0xF80;                      // hook truck: the box it carries (a machine)
-    constexpr std::uintptr_t kTipContainer = 0x1394;                // as +0x118F470 reads it
-    constexpr std::uintptr_t kTrailerContainer = 0x1260;
-
-    // ---- the game routines, and their first 16 bytes on this build
-    struct Routine { const char* name; std::uint32_t rva; std::uint8_t head[16]; bool ok; };
-    Routine kRoutines[] = {
-        { "hauler fill", 0x118EF70, { 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x55, 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0x98 } },
-        { "tipper fill", 0x118F470, { 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x55, 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xC0, 0x00, 0x00 } },
-        { "aboard",      0x278A10,  { 0x4C, 0x8B, 0x51, 0x20, 0x48, 0x8B, 0x51, 0x28, 0x49, 0x89, 0xC8, 0x4C, 0x39, 0xD2, 0x0F, 0x84 } },
-        { "rock shot",   0xD13890,  { 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00, 0xC5, 0xFA, 0x10, 0x15, 0xBA, 0xDC } },
-    };
-    enum { R_FILL_HAULER, R_FILL_TIPPER, R_ABOARD, R_SHOT };
-
-    std::uintptr_t Fn(int r) { return g_ready && kRoutines[r].ok ? reinterpret_cast<std::uintptr_t>(g_exe) + kRoutines[r].rva : 0; }
+    std::uintptr_t Fn(int r) { return g_ready && g_ok[r] ? reinterpret_cast<std::uintptr_t>(g_exe) + g_b->routine[r].rva : 0; }
 
     struct GStr { const char* p; std::uint64_t n; };    // libstdc++ std::string: data pointer, length
 
     std::uintptr_t Physics(std::uintptr_t s) {
         std::uintptr_t holder = 0, sys = 0;
-        if (!Rd(s + kBodies + 0x28, holder) || !holder || !Rd(holder + 0x38, sys)) return 0;
+        if (!Rd(s + g_b->bodies + 0x28, holder) || !holder || !Rd(holder + 0x38, sys)) return 0;
         return sys;
     }
-    // the Jolt body of an id (its manager: { count, capacity, Body** } at the system's +0xD8; odd pointer = free slot)
+    // the Jolt body of an id (its manager: { count, capacity, Body** }, see Build::bodyMgr; odd pointer = free slot)
     std::uintptr_t Body(std::uintptr_t phys, std::uint32_t id) {
         std::uintptr_t bm = 0, arr = 0, b = 0; std::uint64_t n = 0; std::uint32_t got = 0;
-        if (!phys || !Rd(phys + 0xD8, bm) || !bm || !Rd(bm, n) || !Rd(bm + 0x10, arr) || !arr) return 0;
+        if (!phys || !Rd(phys + g_b->bodyMgr, bm) || !bm) return 0;
+        if (g_b->bodyMgrLock && (!Rd(bm + 8, bm) || !bm)) return 0;
+        if (!Rd(bm, n) || !Rd(bm + 0x10, arr) || !arr) return 0;
         std::uint32_t i = id & 0x7FFFFF;
         if (i >= n || !Rd(arr + std::uintptr_t(i) * 8, b) || !b || (b & 1) || !Rd(b + bId, got) || got != id) return 0;
         return b;
@@ -83,7 +135,7 @@ namespace {
     }
     // one rock of the list; false when it has no body (gone, or never had one) or cannot be read
     bool ReadRock(std::uintptr_t phys, std::uintptr_t begin, std::size_t i, Rock& r) {
-        std::uintptr_t a = begin + i * kRockSize;
+        std::uintptr_t a = begin + i * g_b->rockSize;
         std::int32_t body = -1; std::uint8_t dyn = 0, em = 0;
         if (!Rd(a + rBody, body) || body == -1 || !Rd(a + rDynamic, dyn) || !Rd(a + rEmerged, em)) return false;
         r.index = i; r.body = std::uint32_t(body); r.moving = dyn != 0; r.emerged = em != 0;
@@ -101,11 +153,12 @@ namespace {
     // 0: done, 1: the game faulted, 2: the share could not be set
     int FireShot(std::uintptr_t s, std::uintptr_t fn, const double* where, const std::uint8_t* params) {
         float old = 0;
-        if (!Rd(s + kGravelShare, old) || !Wr(s + kGravelShare, 1.0f)) return 2;
+        const std::uintptr_t share = s + g_b->gravelShare;
+        if (!Rd(share, old) || !Wr(share, 1.0f)) return 2;
         int rc = 0;
         __try { reinterpret_cast<ShotFn>(fn)(s, where, params); }
         __except (EXCEPTION_EXECUTE_HANDLER) { rc = 1; }
-        Wr(s + kGravelShare, old);
+        Wr(share, old);
         return rc;
     }
     bool CallFill(std::uintptr_t fn, std::uintptr_t s, std::uintptr_t m, int mat, double m3) {
@@ -119,8 +172,8 @@ namespace {
 
     std::uintptr_t ContainerLoad(std::uintptr_t s, int c) {
         std::uintptr_t begin = 0; std::size_t n = 0;
-        if (c < 0 || !VectorOf(s + kContainers, kContainerSize, 100000, begin, n) || std::size_t(c) >= n) return 0;
-        return begin + std::uintptr_t(c) * kContainerSize + kContainerLoad;
+        if (c < 0 || !VectorOf(s + g_b->containers, g_b->containerSize, 100000, begin, n) || std::size_t(c) >= n) return 0;
+        return begin + std::uintptr_t(c) * g_b->containerSize + g_b->containerLoad;
     }
 }
 
@@ -136,44 +189,85 @@ bool CopyOut(std::uintptr_t addr, const void* src, std::size_t n) {
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-bool Init(const std::uint8_t* exe) {
-    g_exe = exe;
-    int bad = 0;
-    char list[96] = "";
-    for (auto& r : kRoutines) {
-        std::uint8_t now[16];
-        r.ok = CopyIn(reinterpret_cast<std::uintptr_t>(exe) + r.rva, now, sizeof now) && !memcmp(now, r.head, sizeof now);
-        if (!r.ok) { ++bad; if (strlen(list) + strlen(r.name) + 3 < sizeof list) { if (list[0]) strcat(list, ", "); strcat(list, r.name); } }
-    }
-    g_ready = bad == 0;
-    if (g_ready) snprintf(g_status, sizeof g_status, "build %s: all %zu game routines where expected", kBuild,
-                          sizeof kRoutines / sizeof kRoutines[0]);
-    else snprintf(g_status, sizeof g_status, "not build %s (%d routine(s) differ: %s): everything stays off", kBuild, bad, list);
-    return g_ready;
+const char* Builds() {
+    static char list[96] = "";
+    if (!list[0])
+        for (const auto& b : kBuilds) { if (list[0]) strcat(list, ", "); strcat(list, b.id); }
+    return list;
 }
+
+namespace {
+    // checks every routine of a build; how many differ, their names in list
+    int Check(const Build& b, char* list, std::size_t n) {
+        int bad = 0;
+        if (n) list[0] = 0;
+        for (int r = 0; r < R_COUNT; ++r) {
+            std::uint8_t now[16];
+            g_ok[r] = CopyIn(reinterpret_cast<std::uintptr_t>(g_exe) + b.routine[r].rva, now, sizeof now) &&
+                      !memcmp(now, b.routine[r].head, sizeof now);
+            if (g_ok[r]) continue;
+            ++bad;
+            if (strlen(list) + strlen(kRoutineNames[r]) + 3 < n) { if (list[0]) strcat(list, ", "); strcat(list, kRoutineNames[r]); }
+        }
+        return bad;
+    }
+}
+
+bool Init(const std::uint8_t* exe, const char* id) {
+    g_exe = exe;
+    g_ready = false;
+    char list[96] = "";
+    if (id && id[0]) {
+        const Build* b = nullptr;
+        for (const auto& k : kBuilds) if (!strcmp(k.id, id)) b = &k;
+        if (!b) { snprintf(g_status, sizeof g_status, "game build %s is not one this knows (%s): everything stays off", id, Builds()); return false; }
+        g_b = b;
+        int bad = Check(*b, list, sizeof list);
+        g_ready = bad == 0;
+        if (!g_ready) {
+            snprintf(g_status, sizeof g_status, "build %s, but %d routine(s) differ (%s): everything stays off", b->id, bad, list);
+            return false;
+        }
+    } else {
+        // the loader did not say (API before 3): the build whose routines are all where its column says
+        for (const auto& k : kBuilds) {
+            g_b = &k;
+            if (!Check(k, list, sizeof list)) { g_ready = true; break; }
+        }
+        if (!g_ready) {
+            snprintf(g_status, sizeof g_status, "the game's code is none of the builds this knows (%s): everything stays off", Builds());
+            return false;
+        }
+    }
+    snprintf(g_status, sizeof g_status, "build %s: all %d game routines where expected", g_b->id, int(R_COUNT));
+    return true;
+}
+void UseSession(SessionFn fn) { g_session = fn; }
 bool Ready() { return g_ready; }
 const char* Status() { return g_status; }
 
 // ---- the site
 bool SiteOk(std::uintptr_t s) {
     std::uintptr_t b; std::size_t n;
-    return s && VectorOf(s + kMachines, 8, 4096, b, n) && n > 0;
+    return s && VectorOf(s + g_b->machines, 8, 4096, b, n) && n > 0;
 }
 bool Guest(std::uintptr_t s) {
+    if (g_session) { int p = 0; return g_session(&p) && p != 0; }
     std::uint8_t net = 0; std::int32_t me = 0;
-    return Rd(s + kNetworked, net) && Rd(s + kLocalPlayer, me) && net && me != 0;
+    return Rd(s + g_b->networked, net) && Rd(s + g_b->localPlayer, me) && net && me != 0;
 }
 bool Networked(std::uintptr_t s) {
+    if (g_session) return g_session(nullptr) != 0;
     std::uint8_t net = 0;
-    return Rd(s + kNetworked, net) && net;
+    return Rd(s + g_b->networked, net) && net;
 }
 std::size_t MachineCount(std::uintptr_t s) {
     std::uintptr_t b; std::size_t n;
-    return VectorOf(s + kMachines, 8, 4096, b, n) ? n : 0;
+    return VectorOf(s + g_b->machines, 8, 4096, b, n) ? n : 0;
 }
 std::uintptr_t Machine(std::uintptr_t s, std::size_t i) {
     std::uintptr_t b, m = 0; std::size_t n;
-    if (!VectorOf(s + kMachines, 8, 4096, b, n) || i >= n || !Rd(b + i * 8, m)) return 0;
+    if (!VectorOf(s + g_b->machines, 8, 4096, b, n) || i >= n || !Rd(b + i * 8, m)) return 0;
     return m;
 }
 bool MachineName(std::uintptr_t m, char* out, std::size_t n) {
@@ -186,7 +280,7 @@ bool MachineName(std::uintptr_t m, char* out, std::size_t n) {
 }
 namespace { bool PosCall(std::uintptr_t m, double* v) {
     using PosFn = void (*)(double*, std::uintptr_t);
-    __try { (*reinterpret_cast<PosFn**>(m))[kVtPosition](v, m); return true; }
+    __try { (*reinterpret_cast<PosFn**>(m))[g_b->vtPosition](v, m); return true; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 } }
 bool MachinePos(std::uintptr_t m, V3& p) {
@@ -203,20 +297,21 @@ std::uint32_t VtableRva(std::uintptr_t m) {
 }
 
 bool IsWalker(std::uintptr_t m) {
-    if (VtableRva(m) == VT_WALKER) return true;
+    const std::uint32_t vt = VtableRva(m);
+    if (vt && vt == g_b->vtWalker) return true;
     char name[48];
     return MachineName(m, name, sizeof name) && !strncmp(name, "walker", 6);   // "walker", "walker_7"
 }
 
 int MaterialCount(std::uintptr_t s) {
     std::uintptr_t b; std::size_t n;
-    return VectorOf(s + kMaterials, kMaterialSize, 64, b, n) ? int(n) : 0;
+    return VectorOf(s + g_b->materials, g_b->materialSize, 64, b, n) ? int(n) : 0;
 }
 bool MaterialName(std::uintptr_t s, int i, char* out, std::size_t n) {
     std::uintptr_t b; std::size_t cnt;
     GStr g{};
-    if (!n || i < 0 || !VectorOf(s + kMaterials, kMaterialSize, 64, b, cnt) || std::size_t(i) >= cnt) return false;
-    if (!Rd(b + std::uintptr_t(i) * kMaterialSize, g) || !g.p || !g.n || g.n > 40) return false;
+    if (!n || i < 0 || !VectorOf(s + g_b->materials, g_b->materialSize, 64, b, cnt) || std::size_t(i) >= cnt) return false;
+    if (!Rd(b + std::uintptr_t(i) * g_b->materialSize, g) || !g.p || !g.n || g.n > 40) return false;
     std::size_t len = std::size_t(g.n) < n - 1 ? std::size_t(g.n) : n - 1;
     if (!CopyIn(reinterpret_cast<std::uintptr_t>(g.p), out, len)) return false;
     out[len] = 0;
@@ -232,14 +327,14 @@ int MaterialIndex(std::uintptr_t s, const char* name) {
 // ---- rocks
 std::size_t RockCount(std::uintptr_t s) {
     std::uintptr_t b; std::size_t n;
-    return VectorOf(s + kRocks, kRockSize, 200000, b, n) ? n : 0;
+    return VectorOf(s + g_b->rocks, g_b->rockSize, 200000, b, n) ? n : 0;
 }
 int RocksNear(std::uintptr_t s, const V3& c, double r, bool bedded, Rock* out, int max, int* total, RockTally* tally) {
     if (total) *total = 0;
     if (tally) *tally = {};
     std::uintptr_t begin; std::size_t n;
     std::uintptr_t phys = Physics(s);
-    if (!phys || !VectorOf(s + kRocks, kRockSize, 200000, begin, n)) return 0;
+    if (!phys || !VectorOf(s + g_b->rocks, g_b->rockSize, 200000, begin, n)) return 0;
     const double r2 = r * r;
     int got = 0, all = 0;
     for (std::size_t i = 0; i < n; ++i) {
@@ -271,7 +366,7 @@ bool RockToGravel(std::uintptr_t s, const Rock& r, char* err, std::size_t n) {
     std::uintptr_t begin; std::size_t cnt;
     std::uintptr_t phys = Physics(s);
     Rock now;
-    if (!VectorOf(s + kRocks, kRockSize, 200000, begin, cnt) || r.index >= cnt ||
+    if (!VectorOf(s + g_b->rocks, g_b->rockSize, 200000, begin, cnt) || r.index >= cnt ||
         !ReadRock(phys, begin, r.index, now) || now.body != r.body) {
         snprintf(err, n, "rock %u is no longer there", r.body);
         return false;
@@ -296,7 +391,7 @@ bool RockToGravel(std::uintptr_t s, const Rock& r, char* err, std::size_t n) {
     case 2: snprintf(err, n, "the blast settings could not be changed"); return false;
     }
     // did it go? the same body id still in the list means the shot left it
-    if (VectorOf(s + kRocks, kRockSize, 200000, begin, cnt)) {
+    if (VectorOf(s + g_b->rocks, g_b->rockSize, 200000, begin, cnt)) {
         phys = Physics(s);
         for (std::size_t i = 0; i < cnt; ++i) {
             Rock k;
@@ -321,28 +416,66 @@ const char* BedName(BedKind k) {
     default: return "bed";
     }
 }
+namespace {
+    bool InExe(std::uintptr_t a) {
+        const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(g_exe);
+        std::int32_t pe = 0; std::uint32_t size = 0;
+        if (!base || !Rd(base + 0x3C, pe) || !Rd(base + std::uintptr_t(pe) + 0x50, size)) return false;   // SizeOfImage
+        return a >= base && a < base + size;
+    }
+    bool BedInfoCall(std::uintptr_t fn, std::uintptr_t m, std::uint8_t* out) {
+        using InfoFn = void* (*)(void* out, std::uintptr_t machine);
+        __try { reinterpret_cast<InfoFn>(fn)(out, m); return true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    // the machine's own bed info (from 5c25): 1 a bed, its container in c; 0 none; -1 this build has none to ask
+    int BedInfo(std::uintptr_t m, int& c) {
+        if (!g_b->vtBedInfo) return -1;
+        std::uintptr_t vt = 0, fn = 0;
+        if (!Rd(m, vt) || !InExe(vt) || !Rd(vt + g_b->vtBedInfo, fn) || !InExe(fn)) return -1;
+        if (fn == reinterpret_cast<std::uintptr_t>(g_exe) + g_b->bedInfoNone) return 0;   // the Machine default: no bed
+        alignas(32) std::uint8_t out[0x140] = {};
+        if (!BedInfoCall(fn, m, out)) return -1;
+        if (!out[0x100]) return 0;
+        memcpy(&c, out, sizeof c);
+        return 1;
+    }
+}
+
 bool BedOf(std::uintptr_t m, Bed& b) {
     const std::uint32_t vt = VtableRva(m);
     if (!b.machine) b.machine = m;
-    if (vt == VT_HOOKLIFT) {
+    if (!vt) return false;
+    if (vt == g_b->vtHooklift) {
         std::uintptr_t box = 0;
-        if (!Rd(m + kHookBox, box) || !box) return false;          // a hook truck with nothing on its hook
+        if (!Rd(m + g_b->hookBox, box) || !box || box == m) return false;   // a hook truck with nothing on its hook
         return BedOf(box, b);
     }
-    if (vt == VT_HAULER) {
-        b.box = m; b.kind = BedKind::Hauler;
-        b.fillable = Rd(m + kHaulerContainer, b.container) && b.container >= 0;
-        return true;
-    }
-    if (vt == VT_TIPPER) {
+    if (vt == g_b->vtTipper) {
         b.box = m; b.kind = BedKind::Tipper;
-        b.fillable = Rd(m + kTipContainer, b.container) && b.container >= 0;
+        b.fillable = Rd(m + g_b->tipContainer, b.container) && b.container >= 0;
         return true;
     }
-    if (vt == VT_TRAILER) {
+    if (g_b->vtTrailer && vt == g_b->vtTrailer) {
         b.box = m; b.kind = BedKind::Trailer;
-        Rd(m + kTrailerContainer, b.container);
+        Rd(m + g_b->trailerContainer, b.container);
         b.fillable = false;                                        // no fill of the game's found for trailers yet
+        return true;
+    }
+    int c = -1;
+    switch (BedInfo(m, c)) {
+    case 1:                                                        // the hauler, or any machine whose bed info has one
+        b.box = m; b.kind = vt == g_b->vtHauler ? BedKind::Hauler : BedKind::Bed;
+        b.container = c; b.fillable = c >= 0;
+        return true;
+    case 0:
+        if (vt != g_b->vtHauler) return false;
+        b.box = m; b.kind = BedKind::Hauler; b.fillable = false;   // a hauler whose bed is not built (yet)
+        return true;
+    }
+    if (vt == g_b->vtHauler) {
+        b.box = m; b.kind = BedKind::Hauler;
+        b.fillable = Rd(m + g_b->haulerContainer, b.container) && b.container >= 0;
         return true;
     }
     return false;
@@ -353,7 +486,8 @@ double Aboard(std::uintptr_t s, const Bed& b) {
     return CallAboard(fn, load);
 }
 double FillBed(std::uintptr_t s, const Bed& b, int material, double m3, char* err, std::size_t n) {
-    const std::uintptr_t fn = b.kind == BedKind::Hauler ? Fn(R_FILL_HAULER) : b.kind == BedKind::Tipper ? Fn(R_FILL_TIPPER) : 0;
+    const std::uintptr_t fn = b.kind == BedKind::Hauler || b.kind == BedKind::Bed ? Fn(R_FILL_HAULER)
+                            : b.kind == BedKind::Tipper ? Fn(R_FILL_TIPPER) : 0;
     if (!b.fillable || !fn) { snprintf(err, n, "the game has no fill for a %s", BedName(b.kind)); return -1; }
     // the fill is the one a site file's fill_m3 uses when a site is built: nothing says it reaches the other players
     if (Networked(s)) { snprintf(err, n, "not in a game with others (the fill may not reach their games)"); return -1; }

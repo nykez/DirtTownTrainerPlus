@@ -8,7 +8,7 @@
 
 > [!IMPORTANT]
 > **You need the [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader) for this to work.**
-> Trainer Plus is a mod for the loader, it does nothing on its own. Install the loader first (tested with 2.0.4).
+> Trainer Plus is a mod for the loader, it does nothing on its own. Install the loader first (tested with 2.4.0).
 
 Break up rocks and fill truck beds with any material, from an in-game menu. Press **F11** in a site.
 
@@ -39,9 +39,9 @@ To uninstall, delete `mods\trainer_plus`.
 
 ### Which game version?
 
-Right now it only works on game build **9b728dc85f75** (current Steam public branch). You can see the build on
-the main menu. On any other build it just stays off and doesn't touch anything. When the game updates I'll put
-out a new version.
+It works on game build **5c25db8fe242** (Dirt Town 0.2.0, the current Steam public and staging branches) and on
+the older **9b728dc85f75** (0.1.0). You can see the build on the main menu. On any other build it just stays off
+and doesn't touch anything. When the game updates I'll put out a new version.
 
 ## Settings
 
@@ -87,7 +87,7 @@ package.ps1    makes the release zip in dist\
 
 GitHub Actions builds every push, and pushing a `v*` tag makes a release.
 
-The code is small: `src/game.cpp` has everything that talks to the game (addresses for build 9b728dc85f75 with
+The code is small: `src/game.cpp` has everything that talks to the game (a table of addresses per game build, with
 notes on where each one came from), and `src/main.cpp` is the menu and the loader hooks. It doesn't patch the game,
 it only uses the loader's `tick` and `frame` events and calls the game's own functions.
 
