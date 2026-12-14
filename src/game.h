@@ -60,6 +60,12 @@ namespace game {
     int MaterialCount(std::uintptr_t s);
     bool MaterialName(std::uintptr_t s, int i, char* out, std::size_t n);
     int MaterialIndex(std::uintptr_t s, const char* name);       // -1: none of that name
+    // A material marked hard in materials.toml (rock, quartz ...) is solid: the ground's bedrock and the stuff of
+    // rocks. The game's fill lays it in a bed like any other, but it never flows, so it cannot be tipped out.
+    // Its fines are the loose material it breaks to (quartz: quartz_gravel). Both false / -1 on a build whose
+    // material table was not looked at (before 25c7)
+    bool MaterialHard(std::uintptr_t s, int i);
+    int MaterialFines(std::uintptr_t s, int i);                  // of a hard material; -1: none, or not hard
 
     // ---- rocks
     // The game keeps a rock "dynamic" only while it moves: one that has lain still for rock.toml [rock] park_after
@@ -87,6 +93,22 @@ namespace game {
     // build whose removal this knows (CanRemoveRocks). false: not done, why in err
     bool CanRemoveRocks();
     bool RemoveRock(std::uintptr_t s, const Rock& r, char* err, std::size_t n);
+    // the moving rocks within r of any of the nc centres, in one pass over the site's rocks, the highest list
+    // number first (so taking them out in that order leaves the others' numbers as they are)
+    int MovingRocksNear(std::uintptr_t s, const V3* c, int nc, double r, Rock* out, int max);
+
+    // ---- blasts
+    // The site keeps its drilled holes. Pressing the detonator writes each charged one the tick it goes off at
+    // (one after the other, rock.toml's delay apart); the site's tick fires those whose tick has come and the
+    // hole is gone from the list. The first charge goes off in the very tick the detonator is pressed, before a
+    // mod's tick sees it marked: so a blast is a charged hole that is there one tick and not the next.
+    // Game build 25c710534b58 only (CanSeeBlasts)
+    struct Shot { V3 at; int tick = -1; };   // a charged hole: its collar, and the tick it goes off at (-1: not fired yet)
+    bool CanSeeBlasts();
+    int SiteTick(std::uintptr_t s);          // the site's tick counter; -1 unknown
+    // the charged holes; *holes (may be null) gets how many holes the site has in all, -1 when they cannot be read
+    int ChargedHoles(std::uintptr_t s, Shot* out, int max, int* holes);
+    float BlastRadius(std::uintptr_t s);     // rock.toml [blast] radius, metres (8 when it cannot be read)
 
     // ---- beds (what carries loose material)
     // The game fills a bed itself when a site file says fill_m3: dirttown.exe+0x118EF70 for a hauler,
@@ -105,6 +127,15 @@ namespace game {
     const char* BedName(BedKind k);
     bool BedOf(std::uintptr_t m, Bed& b);    // false: this machine has no bed this knows
     double Aboard(std::uintptr_t s, const Bed& b);                     // m3 in it now, -1 unknown
-    // lays m3 of the material in the bed with the game's own fill (main thread only); m3 laid, -1 on failure (err)
+    // lays m3 of the material in the bed with the game's own fill (main thread only); m3 laid, -1 on failure (err).
+    // A hard material is refused: it would lie there for good
     double FillBed(std::uintptr_t s, const Bed& b, int material, double m3, char* err, std::size_t n);
+    // hard material lying in a bed (an older Trainer Plus filled beds with it): how much, the material there is
+    // most of, and what that one breaks to. false: this build's loads are not known, or the bed reads wrong
+    struct SolidLoad { double m3 = 0; int material = -1; int fines = -1; };
+    bool SolidAboard(std::uintptr_t s, const Bed& b, SolidLoad& out);
+    // turns every hard layer in the bed into its fines, where it lies: only the layers' material numbers change
+    // (and the site's volume of each), nothing is laid or taken (main thread only, not in a game with others).
+    // m3 made loose, -1 on failure; what happened in err either way
+    double LoosenBed(std::uintptr_t s, const Bed& b, char* err, std::size_t n);
 }

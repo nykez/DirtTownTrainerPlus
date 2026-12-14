@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 - 2026-12-13
+## 0.4.0 - 2026-12-14
 
 Runs on Dirt Town 0.2.0 build 25c710534b58 (Steam public since 2026-12-13). The older 5c25db8fe242 and 9b728dc85f75
 still work. Needs the Dirt Town Mod Loader 4.0.1 on the new build: 4.0.0 does not know it and leaves code mods off.
@@ -10,6 +10,18 @@ still work. Needs the Dirt Town Mod Loader 4.0.1 on the new build: 4.0.0 does no
   Nothing is left of it, no pieces and no gravel. A rock still in the ground is broken out of it first, as before.
   Singleplayer only, and only on 25c710534b58; elsewhere the rocks are broken smaller instead and the sheet says so.
 - `destroy rocks = true` in `trainer_plus.ini` makes the `break rocks` hotkey destroy too.
+- **Clear blast rock**: a tick box under Break rocks. With it on, the rock a dynamite blast throws is taken off the
+  site as it flies, by the same removal as Destroy, for a few seconds around each charge that goes off. Rock the
+  blast leaves in the ground stays. `clear blast rock = true` in `trainer_plus.ini` is the same switch.
+  Singleplayer only, 25c710534b58 only.
+- **Look around with the sheet open**: hold the right mouse button, off the sheet, and the camera has the mouse
+  for as long as you hold it.
+- **Fill a bed no longer lays solid rock.** The materials the game marks hard (rock, quartz) are left out of the
+  list and the fill refuses them: the game's fill lays them like any other, but solid rock never flows, so the load
+  could not be tipped out again. Pick the loose one instead (gravel, quartz_gravel). On 25c710534b58 only; the older
+  builds' material tables were not looked at.
+- **Loosen it**: a bed that already holds solid rock shows how much, and a button turns it into its loose material
+  (quartz becomes quartz_gravel) where it lies. Nothing is added or taken. Singleplayer only, 25c710534b58 only.
 - The table has a column for 25c710534b58: the site's rocks, containers and machines moved, machines' own fields
   moved 0x20, and a machine's bed info and position are further down its vtable.
 - The bundled loader SDK header is the 4.0.1 one (still API 5).

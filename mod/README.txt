@@ -8,6 +8,8 @@ Extra tools for Dirt Town, on a paper sheet in the game's own look. F11 in a sit
                 to break them smaller still. Optionally rocks still in the ground too.
   Destroy       instead of breaking them: every rock out of the ground around you is taken off the
                 site whole, in one press, the game's own way. Nothing is left of it.
+  Clear blast rock   a tick box: the rock a dynamite blast throws is taken off the site as it
+                flies. Rock the blast leaves in the ground stays. 25c710534b58, singleplayer.
   Fill a bed    pick a material (gravel, sand, dirt, topsoil, ore ...) and an amount: the hauler you
                 drive, or a hook truck's tipper box, is filled with it the game's own way.
 
@@ -41,7 +43,12 @@ USE
                  25c710534b58 only; on the older builds rocks are broken smaller instead.
   Fill a bed     sit in a hauler, or in a hook truck carrying a tipper box (or stand next to one),
                  pick a material and an amount, then "Fill with ...". The game stops at a full bed.
+                 Hard materials (rock, quartz) are not offered: solid rock never tips out of a
+                 bed. A bed that already holds some shows "Solid, will not tip" and a button
+                 that turns it into its loose material (quartz_gravel, gravel) where it lies.
   A button that cannot be used says why, in red, under it.
+  The sheet has the mouse while it is open: hold the right mouse button, off the sheet, to turn
+  the camera.
 
 SETTINGS
   Dirt Town\mod_configs\trainer_plus.ini, written by the loader the first time the mod loads. Open it

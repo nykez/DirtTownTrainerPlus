@@ -3,7 +3,11 @@
 //   Rocks to gravel   every rock out of the ground within a radius of you is broken by the game's own rock shot (the
 //                     one the crusher's jaw fires) with the blast's gravel share at 1, so it comes apart as gravel;
 //                     or, with "Destroy" picked, taken off the site whole by the game's own rock removal
-//   Fill a bed        the bed you drive (or the nearest one) gets a load of any material, by the game's own fill
+//   Clear blast rock  with its box ticked, the rock a dynamite blast throws is taken off the site as it flies (the
+//                     same removal as Destroy), for a few seconds around each charge that goes off
+//   Fill a bed        the bed you drive (or the nearest one) gets a load of any loose material, by the game's own
+//                     fill. Hard materials (solid rock, quartz) are left out: they never tip out of a bed again.
+//                     A bed that already holds one can have it turned into its fines where it lies
 //
 // Threads: game code runs only in the tick event (the game's main thread). The sheet is drawn in the frame event: it
 // reads a snapshot the tick makes and hands requests back to it.
@@ -45,20 +49,23 @@ void SaveF(const char* name, float v, const char* fmt) {
 struct Ask {
     float radius = 15; int maxRocks = 40; bool bedded = false;
     bool destroy = false;                                    // rocks out of the ground are taken out whole, not broken
+    bool clearBlast = false;                                 // the rock a blast throws is taken off the site as it flies
     char material[40] = "gravel"; float m3 = 6;
 };
 bool Same(const Ask& a, const Ask& b) {
     return a.radius == b.radius && a.maxRocks == b.maxRocks && a.bedded == b.bedded && a.destroy == b.destroy &&
+           a.clearBlast == b.clearBlast &&
            a.m3 == b.m3 && !strcmp(a.material, b.material);
 }
 SRWLOCK g_askLock = SRWLOCK_INIT;
 Ask g_ask;
-std::atomic<bool> g_wantGravel{ false }, g_wantFill{ false }, g_open{ false };
+std::atomic<bool> g_wantGravel{ false }, g_wantFill{ false }, g_wantLoosen{ false }, g_open{ false };
 
 // ---- what the sheet shows (written on the main thread)
 struct Snap {
     bool site = false, guest = false, net = false, pos = false;
     bool canDestroy = false;                                 // this build's rock removal is known
+    bool canBlast = false;                                   // and its drilled holes, so a blast can be seen coming
     game::RockTally around;                                  // rocks within the radius, by kind
     int rocks = 0;
     // the bed the fill would go to
@@ -69,6 +76,10 @@ struct Snap {
     unsigned seatVt = 0;
     int materials = 0;
     char material[32][24] = {};
+    bool hard[32] = {};                                      // solid rock: not offered, it would never tip out
+    // hard material already lying in that bed: how much, what it is, and the loose material it can become
+    double solid = 0;
+    char solidName[24] = "", finesName[24] = "";
     // the rock job
     int queued = 0;
     char note[200] = "";
@@ -198,6 +209,102 @@ void StepGravel(std::uintptr_t s) {
     }
 }
 
+// ---- clear blast rock
+// The site's charged holes are read every tick. One that was there and is gone has gone off (the game fires the
+// first charge in the tick the detonator is pressed, so it is never seen marked as fired); a later one of the same
+// round is marked with its tick ahead of time. From then on, for a few seconds, every moving rock near the hole is
+// taken off the site: the pieces the blast makes (they come over several ticks) and the loose rocks it throws.
+// Rock still in the ground is not touched.
+const int kBlastTicksFor = 480, kBlastMore = 180, kBlastMost = 1800;   // 8 s, 3 s after the last rock, 30 s at most
+struct Zone { game::V3 at; int from = 0, until = 0; };
+std::vector<Zone> g_zones;
+std::vector<game::Shot> g_charged;                         // the charged holes of the tick before
+bool g_chargedKnown = false;
+std::uintptr_t g_blastSite = 0;
+int g_blastTick = -1, g_blastGone = 0, g_blastNot = 0, g_holesTold = -2, g_chargedTold = -1;
+
+void BlastAt(const game::V3& at, int from, int now, const char* how) {
+    for (Zone& z : g_zones)
+        if (game::Dist2(z.at, at) < 0.01) {                // the same hole, seen both ways
+            if (z.until < from + kBlastTicksFor) z.until = from + kBlastTicksFor;
+            return;
+        }
+    if (g_zones.size() >= 64) return;
+    Zone z; z.at = at; z.from = from; z.until = from + kBlastTicksFor;
+    g_zones.push_back(z);
+    ml->Log(MOD, "clear blast rock: the charge at (%.1f, %.1f, %.1f) %s, tick %d (now %d)", at.x, at.y, at.z, how, from, now);
+}
+
+void WatchBlasts(std::uintptr_t s, bool on) {
+    const int now = game::SiteTick(s);
+    // another site, or its clock went back or leapt (a save loaded): what was seen is of no use
+    if (s != g_blastSite || now < 0 || now < g_blastTick || now - g_blastTick > 600) {
+        g_zones.clear(); g_blastGone = 0; g_charged.clear(); g_chargedKnown = false;
+    }
+    g_blastSite = s; g_blastTick = now;
+    // taking a rock out whole is for a game alone, on a build whose removal and holes are known
+    if (!on || now < 0 || !game::CanSeeBlasts() || !game::CanRemoveRocks() || game::Networked(s)) {
+        g_zones.clear(); g_blastGone = 0; g_charged.clear(); g_chargedKnown = false;
+        return;
+    }
+    game::Shot shots[128];
+    int holes = -1;
+    const int n = game::ChargedHoles(s, shots, 128, &holes);
+    if (holes != g_holesTold || n != g_chargedTold) {
+        g_holesTold = holes; g_chargedTold = n;
+        if (holes < 0) ml->Log(MOD, "clear blast rock: the site's holes cannot be read");
+        else ml->Log(MOD, "clear blast rock: %d hole(s) on the site, %d charged (tick %d)", holes, n, now);
+    }
+    if (holes < 0) { g_charged.clear(); g_chargedKnown = false; return; }
+    // a charge marked with its tick: it goes off then
+    for (int i = 0; i < n; ++i)
+        if (shots[i].tick >= 0) BlastAt(shots[i].at, shots[i].tick > now ? shots[i].tick : now, now, "is fired");
+    // a charged hole of the tick before that is charged no more: it went off
+    if (g_chargedKnown)
+        for (const game::Shot& was : g_charged) {
+            bool still = false;
+            for (int i = 0; i < n && !still; ++i) still = game::Dist2(shots[i].at, was.at) < 0.01;
+            if (!still) BlastAt(was.at, now, now, "went off");
+        }
+    g_charged.assign(shots, shots + n);
+    g_chargedKnown = true;
+    if (g_zones.empty()) return;
+
+    game::V3 c[64]; int nc = 0;
+    for (const Zone& z : g_zones) if (now >= z.from - 1) c[nc++] = z.at;
+    if (nc && (now & 1) == 0) {
+        // the blast's own reach and some more: its pieces are made inside it and are moving from their first tick
+        const double r = double(game::BlastRadius(s)) + 6.0;
+        game::Rock found[48];
+        const int got = game::MovingRocksNear(s, c, nc, r, found, 48);
+        for (int i = 0; i < got; ++i) {
+            char why[200];
+            if (!game::RemoveRock(s, found[i], why, sizeof why)) {
+                if (g_blastNot++ < 5) ml->Log(MOD, "clear blast rock: not done: %s", why);
+                continue;
+            }
+            if (g_blastGone < 3) ml->Log(MOD, "clear blast rock: %s", why);
+            ++g_blastGone;
+            // while rock still comes, the charges it comes from are watched a little longer
+            for (Zone& z : g_zones)
+                if (game::Dist2(z.at, found[i].pos) <= r * r && z.until < now + kBlastMore)
+                    z.until = now + kBlastMore < z.from + kBlastMost ? now + kBlastMore : z.from + kBlastMost;
+        }
+    }
+    for (std::size_t i = g_zones.size(); i-- > 0;)
+        if (now > g_zones[i].until) g_zones.erase(g_zones.begin() + std::ptrdiff_t(i));
+    if (g_zones.empty()) {
+        ml->Log(MOD, "clear blast rock: %d rock(s) taken off the site, %d not; %zu rocks on it now", g_blastGone, g_blastNot, game::RockCount(s));
+        g_blastNot = 0;
+        if (g_blastGone) {
+            char t[96]; snprintf(t, sizeof t, "Blast: %d flying rock(s) taken off the site", g_blastGone);
+            ml->Toast(t);
+            Note("%s.", t);
+        }
+        g_blastGone = 0;
+    }
+}
+
 void DoFill(std::uintptr_t s, const char* material, float m3) {
     game::Bed bed; std::uintptr_t seat = 0;
     if (!Target(s, bed, seat)) { Note("No bed here: drive a hauler or a hook truck with a tipper box, or stand by one."); return; }
@@ -215,6 +322,22 @@ void DoFill(std::uintptr_t s, const char* material, float m3) {
     Note("%s.", t);
 }
 
+// a bed that holds hard material (an older Trainer Plus laid it there): turned into its fines where it lies
+void DoLoosen(std::uintptr_t s) {
+    game::Bed bed; std::uintptr_t seat = 0;
+    if (!Target(s, bed, seat)) { Note("No bed here: drive a hauler or a hook truck with a tipper box, or stand by one."); return; }
+    char name[48] = "?"; game::MachineName(bed.box ? bed.box : bed.machine, name, sizeof name);
+    char why[200];
+    double m3 = game::LoosenBed(s, bed, why, sizeof why);
+    ml->Log(MOD, "loosen bed: %s %s: %s", game::BedName(bed.kind), name, why);
+    if (m3 < 0) { Note("Not loosened: %s.", why); return; }
+    char t[160];
+    if (m3 < 0.01) snprintf(t, sizeof t, "Nothing solid in %s to loosen", name);
+    else snprintf(t, sizeof t, "%.1f m3 in %s is loose now: tip it as usual", m3, name);
+    ml->Toast(t);
+    Note("%s.", t);
+}
+
 void Refresh(std::uintptr_t s) {
     Snap n;
     AcquireSRWLockShared(&g_snapLock); strcpy(n.note, g_snap.note); ReleaseSRWLockShared(&g_snapLock);
@@ -225,6 +348,7 @@ void Refresh(std::uintptr_t s) {
         n.guest = game::Guest(s);
         n.net = game::Networked(s);
         n.canDestroy = game::CanRemoveRocks();
+        n.canBlast = n.canDestroy && game::CanSeeBlasts();
         n.rocks = int(game::RockCount(s));
         game::V3 me;
         n.pos = PlayerAt(s, me);
@@ -235,12 +359,35 @@ void Refresh(std::uintptr_t s) {
             game::MachineName(bed.box ? bed.box : bed.machine, n.bedName, sizeof n.bedName);
             snprintf(n.bedKind, sizeof n.bedKind, "%s", game::BedName(bed.kind));
             n.aboard = game::Aboard(s, bed);
+            game::SolidLoad sl;
+            if (game::SolidAboard(s, bed, sl) && sl.m3 > 0.005) {
+                n.solid = sl.m3;
+                game::MaterialName(s, sl.material, n.solidName, sizeof n.solidName);
+                if (sl.fines >= 0) game::MaterialName(s, sl.fines, n.finesName, sizeof n.finesName);
+            }
         }
         // a machine you sit in that has no bed this knows (on foot you "drive" your walker: that is no machine to name)
         if (seat && !n.bed && !game::IsWalker(seat)) { game::MachineName(seat, n.seatName, sizeof n.seatName); n.seatVt = game::VtableRva(seat); }
         n.materials = game::MaterialCount(s);
         if (n.materials > 32) n.materials = 32;
-        for (int i = 0; i < n.materials; ++i) game::MaterialName(s, i, n.material[i], sizeof n.material[i]);
+        for (int i = 0; i < n.materials; ++i) {
+            game::MaterialName(s, i, n.material[i], sizeof n.material[i]);
+            n.hard[i] = game::MaterialHard(s, i);
+        }
+        // once a site: which materials the game marks hard, and what each breaks to (for modloader.log)
+        static std::uintptr_t told = 0;
+        if (told != s) {
+            told = s;
+            char list[240] = ""; int at = 0;
+            for (int i = 0; i < n.materials && at < int(sizeof list) - 60; ++i) {
+                if (!n.hard[i]) continue;
+                char f[24] = "nothing";
+                const int fi = game::MaterialFines(s, i);
+                if (fi >= 0) game::MaterialName(s, fi, f, sizeof f);
+                at += snprintf(list + at, sizeof list - at, " %s (breaks to %s)", n.material[i], f);
+            }
+            ml->Log(MOD, "materials: %d on this site; hard, so not offered for a fill:%s", n.materials, list[0] ? list : " none");
+        }
     }
     n.queued = int(g_queue.size());
     AcquireSRWLockExclusive(&g_snapLock); g_snap = n; ReleaseSRWLockExclusive(&g_snapLock);
@@ -248,7 +395,10 @@ void Refresh(std::uintptr_t s) {
 
 void OnTick(uintptr_t site) {
     if (ml->KeyPressed(MOD, "menu")) g_open = !g_open;
-    if (!g_ok || !site || !game::SiteOk(site)) { g_queue.clear(); return; }
+    if (!g_ok || !site || !game::SiteOk(site)) {
+        g_queue.clear(); g_zones.clear(); g_blastGone = 0; g_charged.clear(); g_chargedKnown = false;
+        return;
+    }
     Ask ask;
     AcquireSRWLockShared(&g_askLock); ask = g_ask; ReleaseSRWLockShared(&g_askLock);
     if (ml->KeyPressed(MOD, "break rocks")) g_wantGravel = true;
@@ -257,13 +407,48 @@ void OnTick(uintptr_t site) {
     if (g_wantGravel.exchange(false) && g_queue.empty()) StartGravel(site, ask.radius, ask.maxRocks, ask.bedded, ask.destroy);
     if (!g_queue.empty()) StepGravel(site);
     if (g_wantFill.exchange(false)) DoFill(site, ask.material, ask.m3);
+    if (g_wantLoosen.exchange(false)) DoLoosen(site);
+    WatchBlasts(site, ask.clearBlast);
 
     // what the sheet shows: only while it is open (or a job runs), a few times a second
     if ((g_open && ++g_tick % 15 == 0) || !g_queue.empty()) Refresh(site);
 }
 
 // ---- the sheet (drawing thread)
-bool g_mouse = false;
+bool g_mouse = false;                                      // the mouse is the sheet's (the loader's FreeMouse is on)
+bool g_look = false;                                       // the right button is held off the sheet: the camera has the mouse
+bool g_over = false;                                       // the mouse was over the sheet, or on one of its controls
+
+// the right mouse button is down, and the game's window is the one in front
+bool RightHeld() {
+    if (!(GetAsyncKeyState(VK_RBUTTON) & 0x8000)) return false;
+    DWORD pid = 0;
+    const HWND w = GetForegroundWindow();
+    return w && GetWindowThreadProcessId(w, &pid) && pid == GetCurrentProcessId();
+}
+
+// a tick box with its label, the row wide; true when it was clicked (and *v changed)
+bool Check(const char* label, bool* v, bool enabled = true) {
+    const float k = paper::S(), h = std::floor(24 * k), box = std::floor(16 * k);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float full = ImGui::GetContentRegionAvail().x;
+    ImGui::BeginDisabled(!enabled);
+    const bool hit = ImGui::InvisibleButton(label, ImVec2(full, h));
+    const bool hov = ImGui::IsItemHovered();
+    ImGui::EndDisabled();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 a(p.x, p.y + std::floor((h - box) * 0.5f)), b(a.x + box, a.y + box);
+    const ImU32 ink = enabled ? paper::kInk : paper::kMuted;
+    if (hov && enabled) dl->AddRectFilled(a, b, paper::Col(paper::kInk, 0.11f));
+    paper::Frame(dl, a, b, paper::Px(2.0f), ink);
+    if (*v) { const float in = std::floor(4 * k); dl->AddRectFilled(ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in), ink); }
+    paper::Font f(paper::fLabel, paper::kLabel * 0.95f);
+    const ImVec2 ts = ImGui::CalcTextSize(label);
+    dl->AddText(ImVec2(b.x + 8 * k, p.y + std::floor((h - ts.y) * 0.5f)), ink, label);
+    if (!hit || !enabled) return false;
+    *v = !*v;
+    return true;
+}
 
 void Line(const char* label, const char* value, bool red = false) {
     const float k = paper::S();
@@ -316,11 +501,16 @@ bool WideButton(const char* label, bool on, const char* offWhy, bool red = true)
 }
 
 void OnFrame(uintptr_t) {
-    if (!g_open) { if (g_mouse) { ml->FreeMouse(MOD, 0); g_mouse = false; } return; }
+    if (!g_open) { if (g_mouse) { ml->FreeMouse(MOD, 0); g_mouse = false; } g_look = false; return; }
     MLImGui g;
     if (!ml->ImGui(&g)) return;
     paper::Begin(g);
-    if (!g_mouse) { ml->FreeMouse(MOD, 1); g_mouse = true; }
+    // The sheet has the mouse while it is open, so the camera does not turn. Holding the right button gives the
+    // mouse back to the game for as long as it is held: it must go down off the sheet, and not during a drag on it
+    const bool right = RightHeld();
+    if (!right) g_look = false;
+    else if (!g_look && !g_over) g_look = true;
+    if (g_mouse == g_look) { g_mouse = !g_look; ml->FreeMouse(MOD, g_mouse ? 1 : 0); }
 
     Snap s;
     AcquireSRWLockShared(&g_snapLock); s = g_snap; ReleaseSRWLockShared(&g_snapLock);
@@ -334,6 +524,8 @@ void OnFrame(uintptr_t) {
     const ImGuiWindowFlags fl = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings;
     if (ImGui::Begin("##trainer_plus", nullptr, fl)) {
+        g_over = ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) ||
+                 ImGui::IsAnyItemActive();
         paper::Sheet();
         char key[24] = ""; ml->KeyName(MOD, "menu", key, sizeof key);
         char tip[48]; snprintf(tip, sizeof tip, "Close (%s)", key[0] ? key : "no key");
@@ -381,6 +573,14 @@ void OnFrame(uintptr_t) {
                 Wrapped("Each rock is hit by the crusher's own rock shot and breaks into 1 to 4 smaller pieces, as in the "
                         "crusher's jaw. Press again to break them smaller; the smallest go to nothing.");
 
+            // ---- blasts
+            const bool blastOk = s.canBlast && !s.net && !s.guest;
+            Check("Clear blast rock", &ask.clearBlast, blastOk);
+            if (!s.canBlast) Wrapped("Not known for this game build.", paper::kRed);
+            else if (s.net) Wrapped("Off in a game with others (it may not reach their games).", paper::kRed);
+            else Wrapped("When dynamite goes off, the rock it throws is taken off the site as it flies. Rock the blast "
+                         "leaves in the ground stays.");
+
             // ---- fill
             paper::Sub("Fill a bed");
             if (s.bed) {
@@ -390,11 +590,26 @@ void OnFrame(uintptr_t) {
                 snprintf(v, sizeof v, "%s (+0x%X)", s.seatName, s.seatVt); Line("No known bed on", v, true);
             } else Line("Bed", "none near");
 
-            // the materials, as buttons that wrap
+            // solid rock in the bed never tips: say so, and offer to make it loose where it lies
+            if (s.solid > 0) {
+                snprintf(v, sizeof v, "%.1f m3 %s", s.solid, s.solidName);
+                Line("Solid, will not tip", v, true);
+                char lb[64]; snprintf(lb, sizeof lb, "Loosen it to %s", s.finesName[0] ? s.finesName : "...");
+                why[0] = 0;
+                if (s.net) snprintf(why, sizeof why, "Off in a game with others: the change may not reach their games.");
+                else if (!s.finesName[0]) snprintf(why, sizeof why, "This site has no loose material for %s to become.", s.solidName);
+                if (WideButton(lb, !s.net && s.finesName[0], why, s.net)) g_wantLoosen = true;
+                Wrapped("Solid rock lies in a bed for good. This turns it into its loose material where it lies; "
+                        "nothing is added or taken.");
+            }
+
+            // the materials, as buttons that wrap (the loose ones: a hard one would never tip out again)
             const float full = ImGui::GetContentRegionAvail().x, gap = 4 * k;
             float x = 0;
+            bool askHard = false;
             for (int i = 0; i < s.materials; ++i) {
                 if (!s.material[i][0]) continue;
+                if (s.hard[i]) { askHard = askHard || !_stricmp(s.material[i], ask.material); continue; }
                 float w = paper::ButtonW(s.material[i], paper::kCaps * 0.8f);
                 if (x > 0 && x + gap + w <= full) { ImGui::SameLine(0, gap); x += gap + w; } else x = w;
                 ImGui::PushID(i);
@@ -408,10 +623,12 @@ void OnFrame(uintptr_t) {
             if (s.net) snprintf(why, sizeof why, "Off in a game with others: the fill may not reach their games.");
             else if (!s.bed) snprintf(why, sizeof why, "Drive a hauler or a hook truck with a tipper box, or stand by one.");
             else if (!s.fillable) snprintf(why, sizeof why, "A %s cannot be filled yet.", s.bedKind);
-            if (WideButton(b, !s.net && s.bed && s.fillable, why, s.net)) g_wantFill = true;
+            else if (askHard) snprintf(why, sizeof why, "%s is solid rock: it would never tip out again. Pick a material above.", ask.material);
+            if (WideButton(b, !s.net && s.bed && s.fillable && !askHard, why, s.net)) g_wantFill = true;
             Wrapped("The game's own fill: it stops when the bed is full, and only fills a machine of yours.");
         }
         if (s.note[0]) { paper::Rule(); Wrapped(s.note, paper::kInk); }
+        Wrapped("Hold the right mouse button, off this sheet, to look around.");
         paper::KeepOnScreen();
     }
     ImGui::End();
@@ -428,6 +645,7 @@ void OnFrame(uintptr_t) {
         if (strcmp(ask.material, saved.material)) ml->SetSetting(MOD, "fill material", ask.material);
         if (ask.bedded != saved.bedded) ml->SetSetting(MOD, "include rocks in the ground", ask.bedded ? "true" : "false");
         if (ask.destroy != saved.destroy) ml->SetSetting(MOD, "destroy rocks", ask.destroy ? "true" : "false");
+        if (ask.clearBlast != saved.clearBlast) ml->SetSetting(MOD, "clear blast rock", ask.clearBlast ? "true" : "false");
         saved = ask;
     }
 }
@@ -448,6 +666,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID) {
     a.maxRocks = int(SettingF("max rocks", 40, 1, 200));
     a.bedded = SettingB("include rocks in the ground", false);
     a.destroy = SettingB("destroy rocks", false);
+    a.clearBlast = SettingB("clear blast rock", false);
     a.m3 = SettingF("fill m3", 6, 0.5f, 40);
     ml->Setting(MOD, "fill material", a.material, sizeof a.material);
     if (!a.material[0]) strcpy(a.material, "gravel");

@@ -3,7 +3,7 @@
 name = "Trainer Plus"
 version = "0.4.0"
 author = "nykez"
-description = "Breaks the rocks around you smaller or destroys them outright, and fills a hauler's or tipper's bed with any material. F11 opens it."
+description = "Breaks the rocks around you smaller or destroys them outright, and fills a hauler's or tipper's bed with any loose material. F11 opens it."
 loader = "2.0"
 enabled = true
 # the game routines it calls are at addresses of these builds only: on another build the loader leaves it off
@@ -47,9 +47,14 @@ default = false
 help = "Break rocks: true takes every rock that is out of the ground off the site whole, in one press, instead of breaking it smaller. Singleplayer only."
 
 [[setting]]
+name = "clear blast rock"
+default = false
+help = "Blasting: true takes the rock a dynamite blast throws off the site as it flies. Rock the blast leaves in the ground stays. Singleplayer only."
+
+[[setting]]
 name = "fill material"
 default = "gravel"
-help = "Fill bed: the material's name as the game's materials.toml has it (gravel, sand, dirt, topsoil, clay, rock, quartz_gravel ...)."
+help = "Fill bed: the material's name as the game's materials.toml has it (gravel, sand, dirt, topsoil, clay, quartz_gravel ...). A hard one (rock, quartz) is refused: solid rock never tips out of a bed."
 
 [[setting]]
 name = "fill m3"

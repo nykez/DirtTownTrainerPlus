@@ -19,8 +19,12 @@ uses. Hit it again to break them down further. You can also have it go after roc
 **Destroy** - don't feel like pressing it over and over? Switch Break rocks to Destroy and every rock that's out of
 the ground around you is removed outright in one press. Nothing is left behind, no pieces and no gravel.
 
+**Clear blast rock** - tick the box and the rock your dynamite throws is removed as it flies, so a blast leaves a
+crater and no boulders to chase. Rock the blast leaves in the ground stays.
+
 **Fill a bed** - pick a material (gravel, sand, dirt, topsoil, ore, whatever the map has) and an amount, and
-your hauler or hook truck tipper gets filled with it. Stops when the bed is full.
+your hauler or hook truck tipper gets filled with it. Stops when the bed is full. Solid rock and quartz aren't
+on the list, since a solid load never tips back out. If a bed already has one in it, the menu offers to loosen it.
 
 ### [⬇ Download the latest release](https://github.com/nykez/DirtTownTrainerPlus/releases/latest)
 

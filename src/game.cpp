@@ -43,6 +43,13 @@ namespace {
         // the machine's "bed info" (vtable byte offset, the Machine default that says "no bed"); 0: not on this build.
         // bedInfo(out, machine) fills 0x120 bytes: +0 the container (int), +0x100 a byte, 1 when there is a bed
         std::uintptr_t vtBedInfo; std::uint32_t bedInfoNone;
+        // a Material's "hard" (byte: solid rock, which lies in a bed and never tips) and its "fines" (int: the loose
+        // material it breaks to), and the site's volume of each material (std::vector<double>, by material).
+        // matHard 0: not looked for on this build, so no material counts as hard there and no load is loosened
+        std::uintptr_t matHard, matFines, ledger;
+        // blasts: the site's drilled holes (std::vector<Bore>), its tick counter (int) and rock.toml [blast] radius
+        // (float, the blast block's first field). bores 0: not looked for on this build, so no blast is seen there
+        std::uintptr_t bores, boreSize, tick, blastRadius;
     };
 
     const Build kBuilds[] = {
@@ -70,6 +77,13 @@ namespace {
             0x1E45630, 0x1E45070, 0x1E46660, 0x1E46970, 0,   // no trailer class with a container found on this build
             0xFE0, 0x11C0, 0x15F4, 0,
             0x1C0, 0x1ACE0F0,
+            // materials.toml's reader (+0x621490) keeps hard at +0x40 and resolves fines into +0x44; both fills add
+            // what they laid to [site + 0x1CDE8][material]
+            0x40, 0x44, 0x1CDE8,
+            // "firing %zu charges" (+0xCD8020) walks [site + 0x9B8] in steps of 0xA0 and writes each charged hole
+            // the tick it goes off at; the site's tick (+0xD3E1C0) fires the ones whose tick has come, with the
+            // radius at site+0x5B68, and prints site+0x16D44 as "tick %d"
+            0x9B8, 0xA0, 0x16D44, 0x5B68,
         },
         {
             // Dirt Town 0.2.0, Steam public and staging 2026-12-10 .. 2026-12-13 (Steam build 27290801). Next to 9b728: site fields
@@ -123,8 +137,17 @@ namespace {
 
     // inside a rock (the game's "needle: rock" log line prints these; the same on every build so far)
     constexpr std::uintptr_t rBody = 0x00, rHalf = 0x10, rVolume = 0x20, rMaterial = 0x2C, rDynamic = 0x1BE, rEmerged = 0x2BC;
+    // inside a drilled hole (25c7): its collar (a Jolt DVec3), charged (byte), and the tick its charge goes off at
+    // (int, below 0 until the detonator is pressed)
+    constexpr std::uintptr_t oPos = 0x00, oCharged = 0x34, oFire = 0x84;
     // inside a Jolt body
     constexpr std::uintptr_t bPos = 0x00, bId = 0x80;
+    // inside a bed's load (container + containerLoad), as the game's fill (+0x1A96DC0, a cell at a time through
+    // +0x1A9B500) and its "aboard" read it on 25c7: the grid's size, a cell's size in metres, the cells. A cell is
+    // 0x20 bytes and holds up to four layers: their materials in one dword (5 bits each, at bits 0, 8, 16 and 24;
+    // the bits between are the cell's own) and their thicknesses in metres
+    constexpr std::uintptr_t lNx = 0x00, lNz = 0x04, lDx = 0x10, lDz = 0x14, lCells = 0x20;
+    constexpr std::uintptr_t cellSize = 0x20, cMats = 0x0C, cThick = 0x10;
 
     std::uintptr_t Fn(int r) { return g_ready && g_ok[r] ? reinterpret_cast<std::uintptr_t>(g_exe) + g_b->routine[r].rva : 0; }
 
@@ -217,6 +240,31 @@ namespace {
         std::uintptr_t begin = 0; std::size_t n = 0;
         if (c < 0 || !VectorOf(s + g_b->containers, g_b->containerSize, 100000, begin, n) || std::size_t(c) >= n) return 0;
         return begin + std::uintptr_t(c) * g_b->containerSize + g_b->containerLoad;
+    }
+    // a bed's cells, and the ground one covers (m2); false when this build's loads are not known or it reads wrong
+    struct LoadView { std::uintptr_t cells = 0; std::size_t n = 0; double area = 0; };
+    bool ViewLoad(std::uintptr_t s, const Bed& b, LoadView& v) {
+        if (!g_b->matHard) return false;
+        const std::uintptr_t load = ContainerLoad(s, b.container);
+        std::int32_t nx = 0, nz = 0; float dx = 0, dz = 0;
+        if (!load || !Rd(load + lNx, nx) || !Rd(load + lNz, nz) || !Rd(load + lDx, dx) || !Rd(load + lDz, dz)) return false;
+        if (nx <= 0 || nz <= 0 || nx > 256 || nz > 256 || !(dx > 0) || !(dz > 0) || dx > 5 || dz > 5) return false;
+        if (!VectorOf(load + lCells, cellSize, 65536, v.cells, v.n) || v.n != std::size_t(nx) * std::size_t(nz)) return false;
+        v.area = double(dx) * double(dz);
+        return true;
+    }
+    struct Cell { std::uint32_t mats = 0; float thick[4] = {}; };
+    bool ReadCell(const LoadView& v, std::size_t i, Cell& c) {
+        const std::uintptr_t a = v.cells + i * cellSize;
+        return Rd(a + cMats, c.mats) && CopyIn(a + cThick, c.thick, sizeof c.thick);
+    }
+    // a layer that holds something: its thickness is a sane positive number
+    bool Laid(float t) { return t > 0 && t < 50; }
+    // the hard materials, one bit each (a cell names a material in 5 bits, so there are at most 32)
+    std::uint32_t HardMask(std::uintptr_t s) {
+        std::uint32_t m = 0;
+        for (int i = 0, n = MaterialCount(s); i < n && i < 32; ++i) if (MaterialHard(s, i)) m |= 1u << i;
+        return m;
     }
 }
 
@@ -369,6 +417,19 @@ int MaterialIndex(std::uintptr_t s, const char* name) {
         if (MaterialName(s, i, nm, sizeof nm) && !_stricmp(nm, name)) return i;
     return -1;
 }
+bool MaterialHard(std::uintptr_t s, int i) {
+    std::uintptr_t b; std::size_t cnt; std::uint8_t hard = 0;
+    if (!g_b->matHard || i < 0 || !VectorOf(s + g_b->materials, g_b->materialSize, 64, b, cnt) || std::size_t(i) >= cnt) return false;
+    return Rd(b + std::uintptr_t(i) * g_b->materialSize + g_b->matHard, hard) && hard == 1;   // a bool: 0 or 1
+}
+int MaterialFines(std::uintptr_t s, int i) {
+    std::uintptr_t b; std::size_t cnt; std::int32_t f = -1;
+    if (!MaterialHard(s, i) || !VectorOf(s + g_b->materials, g_b->materialSize, 64, b, cnt)) return -1;
+    if (Rd(b + std::uintptr_t(i) * g_b->materialSize + g_b->matFines, f) && f >= 0 && std::size_t(f) < cnt && f != i && !MaterialHard(s, f))
+        return f;
+    f = MaterialIndex(s, "gravel");                              // a hard material that names no fines of its own
+    return f >= 0 && !MaterialHard(s, f) ? f : -1;
+}
 
 // ---- rocks
 std::size_t RockCount(std::uintptr_t s) {
@@ -448,6 +509,52 @@ bool RockToGravel(std::uintptr_t s, const Rock& r, char* err, std::size_t n) {
 }
 
 bool CanRemoveRocks() { return Fn(R_REMOVE) != 0; }
+
+int MovingRocksNear(std::uintptr_t s, const V3* c, int nc, double r, Rock* out, int max) {
+    std::uintptr_t begin; std::size_t n;
+    const std::uintptr_t phys = Physics(s);
+    if (!phys || nc <= 0 || !VectorOf(s + g_b->rocks, g_b->rockSize, 200000, begin, n)) return 0;
+    const double r2 = r * r;
+    int got = 0;
+    for (std::size_t i = n; i-- > 0 && got < max;) {
+        // nearly every rock of a site lies still: ask that first, it is one byte
+        std::uint8_t dyn = 0;
+        if (!Rd(begin + i * g_b->rockSize + rDynamic, dyn) || !dyn) continue;
+        Rock k;
+        if (!ReadRock(phys, begin, i, k)) continue;
+        for (int j = 0; j < nc; ++j)
+            if (Dist2(k.pos, c[j]) <= r2) { out[got++] = k; break; }
+    }
+    return got;
+}
+
+// ---- blasts
+bool CanSeeBlasts() { return g_ready && g_b->bores != 0; }
+int SiteTick(std::uintptr_t s) {
+    std::int32_t t = -1;
+    return g_b->tick && Rd(s + g_b->tick, t) && t >= 0 ? t : -1;
+}
+float BlastRadius(std::uintptr_t s) {
+    float r = 0;
+    return g_b->blastRadius && Rd(s + g_b->blastRadius, r) && r >= 1 && r <= 40 ? r : 8.0f;
+}
+int ChargedHoles(std::uintptr_t s, Shot* out, int max, int* holes) {
+    std::uintptr_t b; std::size_t n;
+    if (holes) *holes = -1;
+    if (!g_b->bores || !VectorOf(s + g_b->bores, g_b->boreSize, 4096, b, n)) return 0;
+    if (holes) *holes = int(n);
+    int got = 0;
+    for (std::size_t i = 0; i < n && got < max; ++i) {
+        const std::uintptr_t a = b + i * g_b->boreSize;
+        std::uint8_t charged = 0; std::int32_t t = -1; double p[3];
+        if (!Rd(a + oCharged, charged) || !charged || !Rd(a + oFire, t) || !CopyIn(a + oPos, p, sizeof p)) continue;
+        if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
+        out[got].at = { p[0], p[1], p[2] };
+        out[got].tick = t < 0 ? -1 : t;
+        ++got;
+    }
+    return got;
+}
 
 bool RemoveRock(std::uintptr_t s, const Rock& r, char* err, std::size_t n) {
     const std::uintptr_t fn = Fn(R_REMOVE);
@@ -559,6 +666,8 @@ double FillBed(std::uintptr_t s, const Bed& b, int material, double m3, char* er
     // the fill is the one a site file's fill_m3 uses when a site is built: nothing says it reaches the other players
     if (Networked(s)) { snprintf(err, n, "not in a game with others (the fill may not reach their games)"); return -1; }
     if (material < 0 || material >= MaterialCount(s)) { snprintf(err, n, "no material %d", material); return -1; }
+    // a hard material is solid rock: the fill lays it all the same, and it then lies in the bed and never tips
+    if (MaterialHard(s, material)) { snprintf(err, n, "that material is solid rock, which would never tip out again"); return -1; }
     if (!(m3 > 0) || m3 > 60) { snprintf(err, n, "%.1f m3 is not a load", m3); return -1; }
     if (!ContainerLoad(s, b.container)) { snprintf(err, n, "container %d is not on the site's list", b.container); return -1; }
     const double before = Aboard(s, b);
@@ -567,5 +676,72 @@ double FillBed(std::uintptr_t s, const Bed& b, int material, double m3, char* er
     const double laid = before >= 0 && after >= 0 ? after - before : 0;
     snprintf(err, n, "%.2f m3 laid in the %s (container %d), %.2f -> %.2f m3 aboard", laid, BedName(b.kind), b.container, before, after);
     return laid;
+}
+
+bool SolidAboard(std::uintptr_t s, const Bed& b, SolidLoad& out) {
+    out = {};
+    LoadView v;
+    if (!ViewLoad(s, b, v)) return false;
+    const std::uint32_t hard = HardMask(s);
+    if (!hard) return true;
+    double by[32] = {};
+    for (std::size_t i = 0; i < v.n; ++i) {
+        Cell c;
+        if (!ReadCell(v, i, c)) return false;
+        for (int k = 0; k < 4; ++k) {
+            const int id = int((c.mats >> (8 * k)) & 0x1F);
+            if (Laid(c.thick[k]) && (hard >> id & 1)) by[id] += double(c.thick[k]) * v.area;
+        }
+    }
+    for (int id = 0; id < 32; ++id) {
+        out.m3 += by[id];
+        if (by[id] > 0 && (out.material < 0 || by[id] > by[out.material])) out.material = id;
+    }
+    if (out.material >= 0) out.fines = MaterialFines(s, out.material);
+    return true;
+}
+
+double LoosenBed(std::uintptr_t s, const Bed& b, char* err, std::size_t n) {
+    // as with the fill: nothing says a change made here reaches the other players' games
+    if (Networked(s)) { snprintf(err, n, "not in a game with others (the change may not reach their games)"); return -1; }
+    LoadView v;
+    if (!ViewLoad(s, b, v)) { snprintf(err, n, "a bed's load is not known on this game build, or this one reads wrong"); return -1; }
+    const std::uint32_t hard = HardMask(s);
+    int fines[32];
+    for (int id = 0; id < 32; ++id) fines[id] = (hard >> id & 1) ? MaterialFines(s, id) : -1;
+    double moved[32] = {}, left = 0;
+    for (std::size_t i = 0; i < v.n; ++i) {
+        Cell c;
+        if (!ReadCell(v, i, c)) { snprintf(err, n, "cell %zu of the load could not be read", i); return -1; }
+        std::uint32_t mats = c.mats;
+        for (int k = 0; k < 4; ++k) {
+            const int id = int((c.mats >> (8 * k)) & 0x1F);
+            if (!Laid(c.thick[k]) || !(hard >> id & 1)) continue;
+            const double m3 = double(c.thick[k]) * v.area;
+            if (fines[id] < 0) { left += m3; continue; }
+            // only the layer's material changes: the cell's other bits, its thicknesses and its packing stay
+            mats = (mats & ~(0x1Fu << (8 * k))) | (std::uint32_t(fines[id]) << (8 * k));
+            moved[id] += m3;
+        }
+        if (mats != c.mats && !Wr(v.cells + i * cellSize + cMats, mats)) { snprintf(err, n, "cell %zu of the load could not be written", i); return -1; }
+    }
+    // the site's books: what was a hard material's volume is now its fines' (the game does the same when it folds
+    // a thin layer into the one under it)
+    std::uintptr_t led = 0; std::size_t ln = 0;
+    const bool books = g_b->ledger && VectorOf(s + g_b->ledger, 8, 64, led, ln) && led;
+    double total = 0;
+    for (int id = 0; id < 32; ++id) {
+        if (!(moved[id] > 0)) continue;
+        total += moved[id];
+        double a = 0, f = 0;
+        if (books && std::size_t(id) < ln && std::size_t(fines[id]) < ln && Rd(led + id * 8, a) && Rd(led + fines[id] * 8, f)) {
+            Wr(led + id * 8, a - moved[id]);
+            Wr(led + fines[id] * 8, f + moved[id]);
+        }
+    }
+    if (left > 0.005) snprintf(err, n, "%.2f m3 made loose in the %s (container %d); %.2f m3 has no loose material to become",
+                               total, BedName(b.kind), b.container, left);
+    else snprintf(err, n, "%.2f m3 made loose in the %s (container %d)", total, BedName(b.kind), b.container);
+    return total;
 }
 }  // namespace game
