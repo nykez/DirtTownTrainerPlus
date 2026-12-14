@@ -1,13 +1,13 @@
 # Trainer Plus: extra tools next to the Dirt Town Trainer. F11 opens its sheet.
 #   trainer_plus.dll   the code; the Mod Loader starts it with the game
 name = "Trainer Plus"
-version = "0.3.0"
+version = "0.4.0"
 author = "nykez"
-description = "Breaks the rocks around you smaller and fills a hauler's or tipper's bed with any material. F11 opens it."
+description = "Breaks the rocks around you smaller or destroys them outright, and fills a hauler's or tipper's bed with any material. F11 opens it."
 loader = "2.0"
 enabled = true
 # the game routines it calls are at addresses of these builds only: on another build the loader leaves it off
-game = ["5c25db8fe242", "9b728dc85f75"]
+game = ["25c710534b58", "5c25db8fe242", "9b728dc85f75"]
 needs = ["trainer_plus.dll"]
 events = ["tick", "frame"]
 
@@ -19,7 +19,7 @@ help = "Opens and closes the Trainer Plus sheet."
 [[setting]]
 name = "break rocks"
 default = "none"
-help = "Breaks every broken rock within the radius around you into smaller pieces, without opening the sheet."
+help = "Breaks every broken rock within the radius around you into smaller pieces (or destroys them, with destroy rocks = true), without opening the sheet."
 
 [[setting]]
 name = "fill bed"
@@ -40,6 +40,11 @@ help = "Break rocks: at most this many rocks per press (1 to 200)."
 name = "include rocks in the ground"
 default = false
 help = "Break rocks: true also breaks rocks still bedded in the ground, not only broken ones lying out."
+
+[[setting]]
+name = "destroy rocks"
+default = false
+help = "Break rocks: true takes every rock that is out of the ground off the site whole, in one press, instead of breaking it smaller. Singleplayer only."
 
 [[setting]]
 name = "fill material"

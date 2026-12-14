@@ -1,7 +1,8 @@
 // Trainer Plus: a code mod for the Dirt Town Mod Loader (2.0 or newer), next to the Dirt Town Trainer.
 //
 //   Rocks to gravel   every rock out of the ground within a radius of you is broken by the game's own rock shot (the
-//                     one the crusher's jaw fires) with the blast's gravel share at 1, so it comes apart as gravel
+//                     one the crusher's jaw fires) with the blast's gravel share at 1, so it comes apart as gravel;
+//                     or, with "Destroy" picked, taken off the site whole by the game's own rock removal
 //   Fill a bed        the bed you drive (or the nearest one) gets a load of any material, by the game's own fill
 //
 // Threads: game code runs only in the tick event (the game's main thread). The sheet is drawn in the frame event: it
@@ -41,10 +42,14 @@ void SaveF(const char* name, float v, const char* fmt) {
 }
 
 // ---- what the sheet asks for (written on the drawing thread, taken on the main thread)
-struct Ask { float radius = 15; int maxRocks = 40; bool bedded = false; char material[40] = "gravel"; float m3 = 6; };
+struct Ask {
+    float radius = 15; int maxRocks = 40; bool bedded = false;
+    bool destroy = false;                                    // rocks out of the ground are taken out whole, not broken
+    char material[40] = "gravel"; float m3 = 6;
+};
 bool Same(const Ask& a, const Ask& b) {
-    return a.radius == b.radius && a.maxRocks == b.maxRocks && a.bedded == b.bedded && a.m3 == b.m3 &&
-           !strcmp(a.material, b.material);
+    return a.radius == b.radius && a.maxRocks == b.maxRocks && a.bedded == b.bedded && a.destroy == b.destroy &&
+           a.m3 == b.m3 && !strcmp(a.material, b.material);
 }
 SRWLOCK g_askLock = SRWLOCK_INIT;
 Ask g_ask;
@@ -53,6 +58,7 @@ std::atomic<bool> g_wantGravel{ false }, g_wantFill{ false }, g_open{ false };
 // ---- what the sheet shows (written on the main thread)
 struct Snap {
     bool site = false, guest = false, net = false, pos = false;
+    bool canDestroy = false;                                 // this build's rock removal is known
     game::RockTally around;                                  // rocks within the radius, by kind
     int rocks = 0;
     // the bed the fill would go to
@@ -78,9 +84,10 @@ void Note(const char* fmt, ...) {
 
 // ---- main thread
 std::vector<game::Rock> g_queue;                           // rocks still to shoot (the nearest at the back)
-int g_done = 0, g_failed = 0, g_logged = 0;
+int g_done = 0, g_gone = 0, g_failed = 0, g_logged = 0;   // this job: rocks shot, taken out whole, left as they were
 std::size_t g_rocksBefore = 0;
 float g_jobRadius = 0;
+bool g_jobDestroy = false;
 int g_tick = 0;
 
 // where you are: the machine you drive, or your figure on foot, asked with this build's own position slot. The
@@ -115,8 +122,10 @@ bool Target(std::uintptr_t s, game::Bed& bed, std::uintptr_t& seat) {
 
 const char* KindOf(const game::Rock& r) { return r.moving ? "moving" : r.emerged ? "out" : "in ground"; }
 
-void StartGravel(std::uintptr_t s, float radius, int maxRocks, bool bedded) {
+void StartGravel(std::uintptr_t s, float radius, int maxRocks, bool bedded, bool destroy) {
     if (game::Guest(s)) { Note("In someone else's game the host decides: nothing was changed."); return; }
+    // taking rocks out whole: only alone, and only on a build whose removal is known. Else they are broken as before
+    destroy = destroy && game::CanRemoveRocks() && !game::Networked(s);
     game::V3 me;
     if (!PlayerAt(s, me)) { Note("Where you are is not known yet."); return; }
     std::vector<game::Rock> found(static_cast<std::size_t>(maxRocks));
@@ -124,19 +133,20 @@ void StartGravel(std::uintptr_t s, float radius, int maxRocks, bool bedded) {
     int got = game::RocksNear(s, me, radius, bedded, found.data(), maxRocks, &total, &t);
     found.resize(static_cast<std::size_t>(got));
     g_queue.assign(found.rbegin(), found.rend());
-    g_done = g_failed = g_logged = 0;
+    g_done = g_gone = g_failed = g_logged = 0;
     g_jobRadius = radius;
+    g_jobDestroy = destroy;
     g_rocksBefore = game::RockCount(s);
-    ml->Log(MOD, "break rocks:within %.0f m of (%.1f, %.1f, %.1f): %d moving, %d out of the ground, %d in it%s; "
-            "%d taken; %zu rocks on the site", radius, me.x, me.y, me.z, t.moving, t.out, t.bedded,
-            bedded ? " (in-ground ones included)" : "", got, g_rocksBefore);
+    ml->Log(MOD, "%s rocks:within %.0f m of (%.1f, %.1f, %.1f): %d moving, %d out of the ground, %d in it%s; "
+            "%d taken; %zu rocks on the site", destroy ? "destroy" : "break", radius, me.x, me.y, me.z, t.moving, t.out,
+            t.bedded, bedded ? " (in-ground ones included)" : "", got, g_rocksBefore);
     for (int i = 0; i < got && i < 5; ++i) {
         const game::Rock& r = found[static_cast<std::size_t>(i)];
         ml->Log(MOD, "  rock %u at (%.1f, %.1f, %.1f), %.2f m3, half %.2f %.2f %.2f, %s, %.1f m away", r.body, r.pos.x, r.pos.y,
                 r.pos.z, r.volume, r.half[0], r.half[1], r.half[2], KindOf(r), std::sqrt(game::Dist2(r.pos, me)));
     }
-    if (!got) Note("No rocks to break within %.0f m.", radius);
-    else Note("Breaking %d rock(s)...", got);
+    if (!got) Note("No rocks to %s within %.0f m.", destroy ? "destroy" : "break", radius);
+    else Note("%s %d rock(s)...", destroy ? "Destroying" : "Breaking", got);
 }
 
 // a rock's list number shifts when the game takes one out: find each queued rock again by its body before its shot
@@ -155,29 +165,36 @@ void Requeue(std::uintptr_t s) {
 }
 
 void StepGravel(std::uintptr_t s) {
-    // a few shots a tick: each is a small blast, and many at once can stall a frame
-    for (int k = 0; k < 2; ++k) {
+    // a few shots a tick: each is a small blast, and many at once can stall a frame. Taking a rock out whole is
+    // light work next to a shot, so more of those fit in a tick
+    const char* const job = g_jobDestroy ? "destroy rocks" : "break rocks";
+    for (int k = 0, shots = 0; k < 8 && shots < 2; ++k) {
         Requeue(s);
         if (g_queue.empty()) break;
         game::Rock r = g_queue.back(); g_queue.pop_back();
         char why[200];
-        if (game::RockToGravel(s, r, why, sizeof why)) {
-            ++g_done;
-            if (g_logged < 5) { ml->Log(MOD, "break rocks:%s", why); ++g_logged; }
+        // with Destroy, a rock out of the ground goes whole; one still in the ground is only ever broken out of it
+        const bool whole = g_jobDestroy && (r.moving || r.emerged);
+        if (!whole) ++shots;
+        if (whole ? game::RemoveRock(s, r, why, sizeof why) : game::RockToGravel(s, r, why, sizeof why)) {
+            ++(whole ? g_gone : g_done);
+            if (g_logged < 5) { ml->Log(MOD, "%s:%s", job, why); ++g_logged; }
         } else {
             ++g_failed;
-            if (g_logged < 12) { ml->Log(MOD, "break rocks:not done: %s", why); ++g_logged; }
+            if (g_logged < 12) { ml->Log(MOD, "%s:not done: %s", job, why); ++g_logged; }
         }
     }
-    if (g_queue.empty() && (g_done || g_failed)) {
+    if (g_queue.empty() && (g_done || g_gone || g_failed)) {
         std::size_t after = game::RockCount(s);
-        ml->Log(MOD, "break rocks:%d shot, %d not; rocks on the site %zu -> %zu", g_done, g_failed, g_rocksBefore, after);
-        char t[128];
-        if (g_failed) snprintf(t, sizeof t, "%d rock(s) broken, %d left whole (modloader.log says why)", g_done, g_failed);
-        else snprintf(t, sizeof t, "%d rock(s) broken", g_done);
+        ml->Log(MOD, "%s:%d shot, %d taken out whole, %d not; rocks on the site %zu -> %zu", job, g_done, g_gone, g_failed,
+                g_rocksBefore, after);
+        char t[160]; int at = 0;
+        if (g_gone) at += snprintf(t + at, sizeof t - at, "%d rock(s) destroyed", g_gone);
+        if (g_done || !g_gone) at += snprintf(t + at, sizeof t - at, "%s%d rock(s) broken", at ? ", " : "", g_done);
+        if (g_failed) snprintf(t + at, sizeof t - at, ", %d left as they were (modloader.log says why)", g_failed);
         ml->Toast(t);
         Note("%s", t);
-        g_done = g_failed = 0;
+        g_done = g_gone = g_failed = 0;
     }
 }
 
@@ -207,6 +224,7 @@ void Refresh(std::uintptr_t s) {
     if (n.site) {
         n.guest = game::Guest(s);
         n.net = game::Networked(s);
+        n.canDestroy = game::CanRemoveRocks();
         n.rocks = int(game::RockCount(s));
         game::V3 me;
         n.pos = PlayerAt(s, me);
@@ -236,7 +254,7 @@ void OnTick(uintptr_t site) {
     if (ml->KeyPressed(MOD, "break rocks")) g_wantGravel = true;
     if (ml->KeyPressed(MOD, "fill bed")) g_wantFill = true;
 
-    if (g_wantGravel.exchange(false) && g_queue.empty()) StartGravel(site, ask.radius, ask.maxRocks, ask.bedded);
+    if (g_wantGravel.exchange(false) && g_queue.empty()) StartGravel(site, ask.radius, ask.maxRocks, ask.bedded, ask.destroy);
     if (!g_queue.empty()) StepGravel(site);
     if (g_wantFill.exchange(false)) DoFill(site, ask.material, ask.m3);
 
@@ -337,6 +355,11 @@ void OnFrame(uintptr_t) {
             static const char* const both[] = { "Broken ones only", "Also in the ground" };
             int pick = paper::ButtonRow(both, ask.bedded ? 1 : 0, 100);
             if (pick >= 0) ask.bedded = pick == 1;
+            // break them smaller, or take the ones out of the ground off the site whole (alone, on a build that has it)
+            static const char* const how[] = { "Break smaller", "Destroy" };
+            pick = paper::ButtonRow(how, ask.destroy ? 1 : 0, 110);
+            if (pick >= 0) ask.destroy = pick == 1;
+            const bool destroy = ask.destroy && s.canDestroy && !s.net;
             const int targets = s.around.out + s.around.moving + (ask.bedded ? s.around.bedded : 0);
             const bool busy = s.queued > 0;
             char why[96] = "";
@@ -344,9 +367,19 @@ void OnFrame(uintptr_t) {
             else if (busy) snprintf(why, sizeof why, "Working: %d left...", s.queued);
             else if (!targets) snprintf(why, sizeof why, "No rocks of that kind within %.0f m.", ask.radius);
             // the reason a button is off: red only when it is about who may do it, else a plain hint
-            if (WideButton("Break them", !s.guest && !busy && targets > 0, why, s.guest)) g_wantGravel = true;
-            Wrapped("Each rock is hit by the crusher's own rock shot and breaks into 1 to 4 smaller pieces, as in the "
-                    "crusher's jaw. Press again to break them smaller; the smallest go to nothing.");
+            if (WideButton(destroy ? "Destroy them" : "Break them", !s.guest && !busy && targets > 0, why, s.guest)) g_wantGravel = true;
+            if (ask.destroy && !s.canDestroy)
+                Wrapped("Destroy is not known for this game build: rocks are broken smaller instead.", paper::kRed);
+            else if (ask.destroy && s.net)
+                Wrapped("Destroy is off in a game with others (it may not reach their games): rocks are broken smaller instead.", paper::kRed);
+            else if (destroy)
+                Wrapped(ask.bedded ? "Every rock out of the ground is taken off the site whole, in one press: nothing is left of it. "
+                                     "A rock still in the ground is broken out of it first; press again for its pieces."
+                                   : "Every rock out of the ground is taken off the site whole, in one press: nothing is left of it, "
+                                     "no gravel either.");
+            else
+                Wrapped("Each rock is hit by the crusher's own rock shot and breaks into 1 to 4 smaller pieces, as in the "
+                        "crusher's jaw. Press again to break them smaller; the smallest go to nothing.");
 
             // ---- fill
             paper::Sub("Fill a bed");
@@ -394,6 +427,7 @@ void OnFrame(uintptr_t) {
         if (ask.m3 != saved.m3) SaveF("fill m3", ask.m3, "%.1f");
         if (strcmp(ask.material, saved.material)) ml->SetSetting(MOD, "fill material", ask.material);
         if (ask.bedded != saved.bedded) ml->SetSetting(MOD, "include rocks in the ground", ask.bedded ? "true" : "false");
+        if (ask.destroy != saved.destroy) ml->SetSetting(MOD, "destroy rocks", ask.destroy ? "true" : "false");
         saved = ask;
     }
 }
@@ -413,6 +447,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID) {
     a.radius = SettingF("radius", 15, 2, 60);
     a.maxRocks = int(SettingF("max rocks", 40, 1, 200));
     a.bedded = SettingB("include rocks in the ground", false);
+    a.destroy = SettingB("destroy rocks", false);
     a.m3 = SettingF("fill m3", 6, 0.5f, 40);
     ml->Setting(MOD, "fill material", a.material, sizeof a.material);
     if (!a.material[0]) strcpy(a.material, "gravel");

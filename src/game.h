@@ -1,5 +1,6 @@
 // Everything Trainer Plus knows about Dirt Town, one column per game build (game.cpp, kBuilds):
-//   5c25db8fe242   0.2.0, Steam public and staging from 2026-12-10
+//   25c710534b58   0.2.0, Steam public from 2026-12-13
+//   5c25db8fe242   0.2.0, Steam public and staging 2026-12-10 .. 2026-12-13
 //   9b728dc85f75   0.1.0, Steam public 2026-12-07 .. 2026-12-10
 //
 // The site ("s" below) is the object the Mod Loader hands to the tick and frame events; the Dirt Town Trainer calls
@@ -11,8 +12,10 @@
 //             the crusher's jaw (+0xDD4860) breaks a rock with a "rock shot" through +0xD13890
 //   beds      the Mod Loader's src/kit_stable.cpp (its fill test helper uses the game's own bed fill, +0x19D0C00)
 //   bodies    the Mod Loader's src/kit_stable.cpp (Jolt, double precision)
-// and for 5c25 the same routines found again by their log lines and code, the site's fields by the code that reads
-// them (and the Dirt Town Trainer 1.5.4 and Mod Loader 2.4.0 tables for the ones they share).
+// and for the later builds the same routines found again by their log lines and code, the site's fields by the code
+// that reads them (and the Dirt Town Trainer and Mod Loader tables for the ones they share).
+//   removal   from 25c7: the game's own "this rock is gone" (site, index), +0x121DEC0 there. The same steps stand
+//             under its "rock leaves the world" log line; the game's remove-by-id (+0xCD9AA0) ends in it
 #pragma once
 #include <cstdint>
 #include <cstddef>
@@ -79,6 +82,11 @@ namespace game {
     std::size_t RockCount(std::uintptr_t s);
     // turns one rock into gravel with the game's own rock shot (main thread only). false: not done, why in err
     bool RockToGravel(std::uintptr_t s, const Rock& r, char* err, std::size_t n);
+    // takes one rock that is out of the ground off the site whole, with the game's own removal (main thread only):
+    // the rock and its volume are gone, nothing is laid in its place. Not in a game with others, and only on a
+    // build whose removal this knows (CanRemoveRocks). false: not done, why in err
+    bool CanRemoveRocks();
+    bool RemoveRock(std::uintptr_t s, const Rock& r, char* err, std::size_t n);
 
     // ---- beds (what carries loose material)
     // The game fills a bed itself when a site file says fill_m3: dirttown.exe+0x118EF70 for a hauler,

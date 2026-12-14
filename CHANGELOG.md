@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0 - 2026-12-13
+
+Runs on Dirt Town 0.2.0 build 25c710534b58 (Steam public since 2026-12-13). The older 5c25db8fe242 and 9b728dc85f75
+still work. Needs the Dirt Town Mod Loader 4.0.1 on the new build: 4.0.0 does not know it and leaves code mods off.
+
+- **Destroy**: a new choice under Break rocks. Every rock that is out of the ground within the radius is taken off
+  the site whole, in one press, by the game's own rock removal (the one it uses for a rock that rolls off the map).
+  Nothing is left of it, no pieces and no gravel. A rock still in the ground is broken out of it first, as before.
+  Singleplayer only, and only on 25c710534b58; elsewhere the rocks are broken smaller instead and the sheet says so.
+- `destroy rocks = true` in `trainer_plus.ini` makes the `break rocks` hotkey destroy too.
+- The table has a column for 25c710534b58: the site's rocks, containers and machines moved, machines' own fields
+  moved 0x20, and a machine's bed info and position are further down its vtable.
+- The bundled loader SDK header is the 4.0.1 one (still API 5).
+
+### Install
+
+Needs the [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader) 4.0.1 or newer. Download
+`DirtTownTrainerPlus-0.4.0.zip` below and drag its `mods` folder into the Dirt Town folder (Steam: right-click
+Dirt Town > Manage > Browse local files). Replace the old `mods\trainer_plus` when asked. F11 in a site.
+
 ## 0.3.0 - 2026-12-11
 
 Runs on Dirt Town 0.2.0 build 5c25db8fe242 (Steam public and staging since 2026-12-10). 0.1.0 9b728dc85f75 still

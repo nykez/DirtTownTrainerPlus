@@ -13,8 +13,9 @@ namespace {
 
     // ---- the game routines Trainer Plus calls, and their first 16 bytes on a build
     struct Code { std::uint32_t rva; std::uint8_t head[16]; };
-    enum { R_FILL_HAULER, R_FILL_TIPPER, R_ABOARD, R_SHOT, R_COUNT };
-    const char* const kRoutineNames[R_COUNT] = { "hauler fill", "tipper fill", "aboard", "rock shot" };
+    // a routine with no address (0) is not known on that build: what needs it stays off there, the rest works
+    enum { R_FILL_HAULER, R_FILL_TIPPER, R_ABOARD, R_SHOT, R_REMOVE, R_COUNT };
+    const char* const kRoutineNames[R_COUNT] = { "hauler fill", "tipper fill", "aboard", "rock shot", "rock removal" };
 
     // ---- where a build keeps what this uses
     struct Build {
@@ -46,7 +47,32 @@ namespace {
 
     const Build kBuilds[] = {
         {
-            // Dirt Town 0.2.0, Steam public and staging from 2026-12-10 (Steam build 27290801). Next to 9b728: site fields
+            // Dirt Town 0.2.0, Steam public from 2026-12-13 (Steam build 27366926). Next to 5c25: the site's fields from
+            // the rocks on moved -0x660, the bodies and the blast block +0x20, machine fields +0x20, the bed info three
+            // vtable slots down (+0x1C0), the position getter at slot 28. The rock removal is new here: the game's
+            // own "this rock is gone" (site, index), found under its "rock leaves the world" log line
+            "25c710534b58",
+            {
+                { 0x119DD40, { 0x41, 0x55, 0x41, 0x54, 0x55, 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0x08, 0x02, 0x00, 0x00, 0xC4 } },
+                { 0x119E4A0, { 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x55, 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xC0, 0x00, 0x00 } },
+                { 0x34B750,  { 0x4C, 0x8B, 0x51, 0x20, 0x48, 0x8B, 0x51, 0x28, 0x49, 0x89, 0xC8, 0x4C, 0x39, 0xD2, 0x0F, 0x84 } },
+                { 0xD3CCC0,  { 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00, 0xC5, 0xFA, 0x10, 0x15, 0xCE, 0xD7 } },
+                { 0x121DEC0, { 0x57, 0x56, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8D, 0x1C, 0xD2, 0x48, 0x89, 0xD7, 0x48, 0x8B } },
+            },
+            0x31D8, 0x170,          // materials (the fill's log line names them by these)
+            0x4A20,                 // bodies (the needle log, +0x11038D0, asks them for each rock's position)
+            0x5B70,                 // gravel share (the rock shot's crater routine +0xD33410 reads it once, as a 0..1 share)
+            0x11590, 0x480,         // rocks (the needle log's list; the crusher's jaw +0xE045C0 reads the same)
+            0x15110, 0x155B4, 0x15CA8,
+            0x16000, 0x340, 0x108,  // containers (both fills: index * 0x340 + [site + 0x16000], + 0x108)
+            0xF8, true,
+            28,
+            0x1E45630, 0x1E45070, 0x1E46660, 0x1E46970, 0,   // no trailer class with a container found on this build
+            0xFE0, 0x11C0, 0x15F4, 0,
+            0x1C0, 0x1ACE0F0,
+        },
+        {
+            // Dirt Town 0.2.0, Steam public and staging 2026-12-10 .. 2026-12-13 (Steam build 27290801). Next to 9b728: site fields
             // moved, machine fields +0x220 (the tipper's +0x240), containers 0x340 now, the hauler fill rewritten around
             // the machine's own bed info, the position getter one vtable slot down
             "5c25db8fe242",
@@ -55,6 +81,7 @@ namespace {
                 { 0x1133D60, { 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x55, 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xC0, 0x00, 0x00 } },
                 { 0x318810,  { 0x4C, 0x8B, 0x51, 0x20, 0x48, 0x8B, 0x51, 0x28, 0x49, 0x89, 0xC8, 0x4C, 0x39, 0xD2, 0x0F, 0x84 } },
                 { 0xCD5690,  { 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00, 0xC5, 0xFA, 0x10, 0x15, 0x0E, 0x3E } },
+                { 0, {} },          // the rock removal was not looked for on this build
             },
             0x31D8, 0x170,          // materials (the fill's log line names them by these)
             0x4A00,                 // bodies (the needle log, +0x1099A90, asks them for each rock's position)
@@ -76,6 +103,7 @@ namespace {
                 { 0x118F470, { 0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x55, 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xC0, 0x00, 0x00 } },
                 { 0x278A10,  { 0x4C, 0x8B, 0x51, 0x20, 0x48, 0x8B, 0x51, 0x28, 0x49, 0x89, 0xC8, 0x4C, 0x39, 0xD2, 0x0F, 0x84 } },
                 { 0xD13890,  { 0x57, 0x56, 0x53, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00, 0xC5, 0xFA, 0x10, 0x15, 0xBA, 0xDC } },
+                { 0, {} },
             },
             0x3090, 0x170,
             0x48C0,
@@ -148,6 +176,7 @@ namespace {
     using ShotFn = void (*)(std::uintptr_t site, const void* where, const void* params);
     using FillFn = double (*)(std::uintptr_t site, std::uintptr_t machine, int material, double m3);
     using AboardFn = double (*)(std::uintptr_t load);
+    using RemoveFn = void (*)(std::uintptr_t site, std::uint64_t index);
 
     // fires the shot with gravel_share at 1 for its length, and puts the site's own value back whatever happens.
     // 0: done, 1: the game faulted, 2: the share could not be set
@@ -168,6 +197,20 @@ namespace {
     double CallAboard(std::uintptr_t fn, std::uintptr_t load) {
         __try { return reinterpret_cast<AboardFn>(fn)(load); }
         __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    }
+    bool CallRemove(std::uintptr_t fn, std::uintptr_t s, std::uint64_t index) {
+        __try { reinterpret_cast<RemoveFn>(fn)(s, index); return true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+    // a rock with this body is (still) in the site's list
+    bool RockThere(std::uintptr_t s, std::uint32_t body) {
+        std::uintptr_t begin; std::size_t cnt;
+        if (!VectorOf(s + g_b->rocks, g_b->rockSize, 200000, begin, cnt)) return false;
+        for (std::size_t i = 0; i < cnt; ++i) {
+            std::int32_t b = -1;
+            if (Rd(begin + i * g_b->rockSize + rBody, b) && std::uint32_t(b) == body) return true;
+        }
+        return false;
     }
 
     std::uintptr_t ContainerLoad(std::uintptr_t s, int c) {
@@ -203,6 +246,7 @@ namespace {
         if (n) list[0] = 0;
         for (int r = 0; r < R_COUNT; ++r) {
             std::uint8_t now[16];
+            if (!b.routine[r].rva) { g_ok[r] = false; continue; }   // not known on this build: not a difference
             g_ok[r] = CopyIn(reinterpret_cast<std::uintptr_t>(g_exe) + b.routine[r].rva, now, sizeof now) &&
                       !memcmp(now, b.routine[r].head, sizeof now);
             if (g_ok[r]) continue;
@@ -239,7 +283,9 @@ bool Init(const std::uint8_t* exe, const char* id) {
             return false;
         }
     }
-    snprintf(g_status, sizeof g_status, "build %s: all %d game routines where expected", g_b->id, int(R_COUNT));
+    int known = 0;
+    for (const auto& c : g_b->routine) known += c.rva != 0;
+    snprintf(g_status, sizeof g_status, "build %s: all %d game routines where expected", g_b->id, known);
     return true;
 }
 void UseSession(SessionFn fn) { g_session = fn; }
@@ -391,19 +437,40 @@ bool RockToGravel(std::uintptr_t s, const Rock& r, char* err, std::size_t n) {
     case 2: snprintf(err, n, "the blast settings could not be changed"); return false;
     }
     // did it go? the same body id still in the list means the shot left it
-    if (VectorOf(s + g_b->rocks, g_b->rockSize, 200000, begin, cnt)) {
-        phys = Physics(s);
-        for (std::size_t i = 0; i < cnt; ++i) {
-            Rock k;
-            if (ReadRock(phys, begin, i, k) && k.body == r.body) {
-                snprintf(err, n, "the shot left rock %u whole (reach %.2f m, %s)", r.body, reach,
-                         now.moving ? "moving" : now.emerged ? "out of the ground" : "in the ground");
-                return false;
-            }
-        }
+    if (RockThere(s, r.body)) {
+        snprintf(err, n, "the shot left rock %u whole (reach %.2f m, %s)", r.body, reach,
+                 now.moving ? "moving" : now.emerged ? "out of the ground" : "in the ground");
+        return false;
     }
     snprintf(err, n, "rock %u (%.2f m3, %s) shot with reach %.2f m", r.body, now.volume,
              now.moving ? "moving" : now.emerged ? "out of the ground" : "in the ground", reach);
+    return true;
+}
+
+bool CanRemoveRocks() { return Fn(R_REMOVE) != 0; }
+
+bool RemoveRock(std::uintptr_t s, const Rock& r, char* err, std::size_t n) {
+    const std::uintptr_t fn = Fn(R_REMOVE);
+    if (!fn) { snprintf(err, n, "the game's rock removal is not known on this build"); return false; }
+    // the game tells the other players about a rock shot; nothing says it tells them about a rock taken out like this
+    if (Networked(s)) { snprintf(err, n, "not in a game with others (the removal may not reach their games)"); return false; }
+    // the rock must still be the same rock (the list moves as rocks come and go)
+    std::uintptr_t begin; std::size_t cnt;
+    const std::uintptr_t phys = Physics(s);
+    Rock now;
+    if (!VectorOf(s + g_b->rocks, g_b->rockSize, 200000, begin, cnt) || r.index >= cnt ||
+        !ReadRock(phys, begin, r.index, now) || now.body != r.body) {
+        snprintf(err, n, "rock %u is no longer there", r.body);
+        return false;
+    }
+    // only a rock out of the ground: one still bedded is part of the ground around it, and the game never takes
+    // such a rock out without also remaking that ground
+    if (!OutOfGround(now)) { snprintf(err, n, "rock %u is still in the ground", r.body); return false; }
+    // the game's own "this rock is gone", as for a rock that rolls off the map: it takes the rock's volume off the
+    // site's tallies, lets go of whatever holds it, drops chains hooked to it, removes its body and its list entry
+    if (!CallRemove(fn, s, now.index)) { snprintf(err, n, "the game faulted taking rock %u out", r.body); return false; }
+    if (RockThere(s, r.body)) { snprintf(err, n, "rock %u is still on the site's list", r.body); return false; }
+    snprintf(err, n, "rock %u (%.2f m3, %s) taken out of the site", r.body, now.volume, now.moving ? "moving" : "lying still");
     return true;
 }
 

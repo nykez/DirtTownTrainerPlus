@@ -8,12 +8,16 @@
 
 > [!IMPORTANT]
 > **You need the [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader) for this to work.**
-> Trainer Plus is a mod for the loader, it does nothing on its own. Install the loader first (tested with 2.4.0).
+> Trainer Plus is a mod for the loader, it does nothing on its own. Install the loader first (4.0.1 or newer for the
+> current game build).
 
 Break up rocks and fill truck beds with any material, from an in-game menu. Press **F11** in a site.
 
 **Break rocks** - smashes every broken rock around you into smaller pieces, using the same rock shot the crusher
 uses. Hit it again to break them down further. You can also have it go after rocks that are still in the ground.
+
+**Destroy** - don't feel like pressing it over and over? Switch Break rocks to Destroy and every rock that's out of
+the ground around you is removed outright in one press. Nothing is left behind, no pieces and no gravel.
 
 **Fill a bed** - pick a material (gravel, sand, dirt, topsoil, ore, whatever the map has) and an amount, and
 your hauler or hook truck tipper gets filled with it. Stops when the bed is full.
@@ -39,9 +43,12 @@ To uninstall, delete `mods\trainer_plus`.
 
 ### Which game version?
 
-It works on game build **5c25db8fe242** (Dirt Town 0.2.0, the current Steam public and staging branches) and on
-the older **9b728dc85f75** (0.1.0). You can see the build on the main menu. On any other build it just stays off
-and doesn't touch anything. When the game updates I'll put out a new version.
+It works on game build **25c710534b58** (Dirt Town 0.2.0, the Steam public branch since December 13) and on the
+older **5c25db8fe242** and **9b728dc85f75**. You can see the build on the main menu. On any other build it just
+stays off and doesn't touch anything. When the game updates I'll put out a new version.
+
+The loader has to know your game build too: 25c710534b58 needs Mod Loader 4.0.1 or newer. Destroy only works on
+25c710534b58; on the older builds rocks are broken smaller instead.
 
 ## Settings
 
@@ -65,7 +72,8 @@ The numpad keys are free; most letters are already used by the game.
 - If you're a guest in someone else's game, it won't do anything. The host is in charge.
 - If you're hosting, breaking rocks goes through the same code as normal blasting, so it should sync to everyone
   (not tested with other players yet).
-- Filling a bed is turned off in multiplayer for now, I'm not sure it syncs to other players yet.
+- Filling a bed and Destroy are turned off in multiplayer for now, I'm not sure they sync to other players yet.
+  With Destroy picked, rocks are just broken smaller there.
 - Other players don't need the mod to join you.
 
 ## Problems?
