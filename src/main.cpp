@@ -1,4 +1,4 @@
-// Trainer Plus: a code mod for the Dirt Town Mod Loader (2.0 or newer), next to the Dirt Town Trainer.
+// Dirt Town Casual: a code mod for the Dirt Town Mod Loader (2.0 or newer), next to the Dirt Town Trainer.
 //
 //   Rocks to gravel   every rock out of the ground within a radius of you is broken by the game's own rock shot (the
 //                     one the crusher's jaw fires) with the blast's gravel share at 1, so it comes apart as gravel;
@@ -20,14 +20,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <vector>
 
 namespace {
-const char* const MOD = "trainer_plus";
+const char* const MOD = "dirttown_casual";
 const MLApi* ml = nullptr;
 bool g_ok = false;                                         // bound, the build checked
 
-// ---- settings (mod_configs\trainer_plus.ini)
+// ---- settings (mod_configs\dirttown_casual.ini)
 float SettingF(const char* name, float def, float lo, float hi) {
     char t[64] = "";
     if (ml->Setting(MOD, name, t, sizeof t) <= 0) return def;
@@ -43,6 +44,61 @@ bool SettingB(const char* name, bool def) {
 void SaveF(const char* name, float v, const char* fmt) {
     char t[32]; snprintf(t, sizeof t, fmt, v);
     ml->SetSetting(MOD, name, t);
+}
+
+// ---- Trainer Plus, this mod's old name (0.4.0 and older ran as mods\trainer_plus): its settings come over once, and
+// a word if it is still installed, since both would answer the menu key
+bool g_oldStill = false;
+const char* const kOldSettings[] = {"menu", "break rocks", "fill bed", "radius", "max rocks",
+                                    "include rocks in the ground", "destroy rocks", "clear blast rock",
+                                    "fill material", "fill m3"};
+
+void FromTrainerPlus() {
+    wchar_t dir[MAX_PATH];                                   // the game's folder, dirttown.exe's
+    const DWORD len = GetModuleFileNameW(nullptr, dir, MAX_PATH);
+    wchar_t* slash = len && len < MAX_PATH ? wcsrchr(dir, L'\\') : nullptr;
+    if (!slash) return;
+    slash[1] = 0;
+
+    wchar_t p[MAX_PATH + 64], done[MAX_PATH + 80];
+    swprintf(p, MAX_PATH + 64, L"%smods\\trainer_plus", dir);
+    const DWORD at = GetFileAttributesW(p);
+    g_oldStill = at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY);
+    if (!g_oldStill) {                                       // the loader reads zips in mods\ too
+        WIN32_FIND_DATAW fd;
+        swprintf(p, MAX_PATH + 64, L"%smods\\DirtTownTrainerPlus*.zip", dir);
+        HANDLE fh = FindFirstFileW(p, &fd);
+        if (fh != INVALID_HANDLE_VALUE) { g_oldStill = true; FindClose(fh); }
+    }
+    if (g_oldStill) ml->Log(MOD, "Trainer Plus (this mod's old name) is still in mods\\: delete it, or both answer the menu key");
+
+    // once: the .migrated file says it was done (the old mod, while still installed, writes a fresh ini of defaults)
+    swprintf(p, MAX_PATH + 64, L"%smod_configs\\trainer_plus.ini", dir);
+    swprintf(done, MAX_PATH + 80, L"%s.migrated", p);
+    if (GetFileAttributesW(done) != INVALID_FILE_ATTRIBUTES) return;
+    FILE* f = _wfopen(p, L"r");
+    if (!f) return;
+    int copied = 0, refused = 0;
+    char line[512];
+    while (fgets(line, sizeof line, f)) {                    // "name = value"; # starts a comment
+        char* k = line;
+        while (*k == ' ' || *k == '\t') ++k;
+        char* eq = *k == '#' || *k == ';' ? nullptr : strchr(k, '=');
+        if (!eq) continue;
+        char* ke = eq;
+        while (ke > k && (ke[-1] == ' ' || ke[-1] == '\t')) --ke;
+        *ke = 0;
+        char* v = eq + 1;
+        while (*v == ' ' || *v == '\t') ++v;
+        size_t n = strlen(v);
+        while (n && (v[n - 1] == '\n' || v[n - 1] == '\r' || v[n - 1] == ' ' || v[n - 1] == '\t')) v[--n] = 0;
+        for (const char* name : kOldSettings)
+            if (!_stricmp(k, name)) { (ml->SetSetting(MOD, name, v) ? copied : refused)++; break; }
+    }
+    fclose(f);
+    const bool moved = MoveFileExW(p, done, 0) != 0;
+    ml->Log(MOD, "Trainer Plus's settings: %d copied from mod_configs\\trainer_plus.ini, %d not taken%s", copied, refused,
+            moved ? "; the old file is now trainer_plus.ini.migrated" : "; the old file could not be renamed");
 }
 
 // ---- what the sheet asks for (written on the drawing thread, taken on the main thread)
@@ -322,7 +378,7 @@ void DoFill(std::uintptr_t s, const char* material, float m3) {
     Note("%s.", t);
 }
 
-// a bed that holds hard material (an older Trainer Plus laid it there): turned into its fines where it lies
+// a bed that holds hard material (an older version of this mod laid it there): turned into its fines where it lies
 void DoLoosen(std::uintptr_t s) {
     game::Bed bed; std::uintptr_t seat = 0;
     if (!Target(s, bed, seat)) { Note("No bed here: drive a hauler or a hook truck with a tipper box, or stand by one."); return; }
@@ -398,6 +454,10 @@ void OnTick(uintptr_t site) {
     if (!g_ok || !site || !game::SiteOk(site)) {
         g_queue.clear(); g_zones.clear(); g_blastGone = 0; g_charged.clear(); g_chargedKnown = false;
         return;
+    }
+    if (g_oldStill) {                                        // once per game, in the first site
+        g_oldStill = false;
+        ml->Toast("Dirt Town Casual: delete mods\\trainer_plus (its old name, Trainer Plus), or both open on the same key");
     }
     Ask ask;
     AcquireSRWLockShared(&g_askLock); ask = g_ask; ReleaseSRWLockShared(&g_askLock);
@@ -523,13 +583,13 @@ void OnFrame(uintptr_t) {
     ImGui::SetNextWindowSize(ImVec2(440 * k, 0), ImGuiCond_Always);
     const ImGuiWindowFlags fl = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings;
-    if (ImGui::Begin("##trainer_plus", nullptr, fl)) {
+    if (ImGui::Begin("##dirttown_casual", nullptr, fl)) {
         g_over = ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) ||
                  ImGui::IsAnyItemActive();
         paper::Sheet();
         char key[24] = ""; ml->KeyName(MOD, "menu", key, sizeof key);
         char tip[48]; snprintf(tip, sizeof tip, "Close (%s)", key[0] ? key : "no key");
-        if (paper::Title("TRAINER PLUS", tip)) g_open = false;
+        if (paper::Title("DIRT TOWN CASUAL", tip)) g_open = false;
 
         if (!g_ok) Wrapped(game::Status(), paper::kRed);
         else if (!s.site) Wrapped("Load into a site to use this.");
@@ -660,6 +720,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID) {
     ml->Log(MOD, "%s", game::Status());
     // in a game with others, and who hosts: by the loader's own word when it has it (API 5, loader 2.3.1)
     if (ml->version >= 5 && ml->Session) game::UseSession(ml->Session);
+    FromTrainerPlus();                                       // before the settings are read
 
     Ask a;
     a.radius = SettingF("radius", 15, 2, 60);

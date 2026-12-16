@@ -1,4 +1,4 @@
-# Builds trainer_plus.dll with MSVC on every push and pull request and keeps the zip as a workflow artifact.
+# Builds dirttown_casual.dll with MSVC on every push and pull request and keeps the zip as a workflow artifact.
 # A tag v<version> (the version in mod/mod.toml) also publishes a GitHub release with the zip.
 name: build
 
@@ -31,7 +31,7 @@ jobs:
       - name: Upload the zip
         uses: actions/upload-artifact@v7
         with:
-          name: DirtTownTrainerPlus
+          name: DirtTownCasual
           path: |
             dist/*.zip
             dist/*.sha256
@@ -65,8 +65,8 @@ jobs:
           gh release view $env:GITHUB_REF_NAME *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:GITHUB_REF_NAME @files --clobber
-            gh release edit $env:GITHUB_REF_NAME --title "Trainer Plus $version" --notes-file dist/notes.md
+            gh release edit $env:GITHUB_REF_NAME --title "Dirt Town Casual $version" --notes-file dist/notes.md
           } else {
-            gh release create $env:GITHUB_REF_NAME @files --title "Trainer Plus $version" --notes-file dist/notes.md
+            gh release create $env:GITHUB_REF_NAME @files --title "Dirt Town Casual $version" --notes-file dist/notes.md
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

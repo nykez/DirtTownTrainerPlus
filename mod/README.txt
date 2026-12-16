@@ -1,7 +1,13 @@
-TRAINER PLUS for Dirt Town
-https://github.com/nykez/DirtTownTrainerPlus
+DIRT TOWN CASUAL (formerly Trainer Plus)
+https://github.com/nykez/DirtTownCasual
 
-Extra tools for Dirt Town, on a paper sheet in the game's own look. F11 in a site opens it.
+For when you don't have time to crush every rock or load every bed by hand. Tools on a paper sheet
+in the game's own look. F11 in a site opens it.
+
+COMING FROM TRAINER PLUS
+  Delete the old Dirt Town\mods\trainer_plus folder, or both load and both answer F11. Your
+  settings come with you: on its first load this mod copies them from mod_configs\trainer_plus.ini
+  and renames that file to trainer_plus.ini.migrated.
 
   Break rocks   every broken rock around you (blasted, broken off or dug out) is hit by the game's own
                 rock shot, the one the crusher's jaw fires, and breaks into smaller pieces. Press again
@@ -29,8 +35,8 @@ INSTALL
      dirttown.exe in it.
   3. Drag the "mods" folder from this zip into that folder (or drop the whole zip into its mods
      folder: the loader reads zips too). You should end up with
-         Dirt Town\mods\trainer_plus\trainer_plus.dll
-         Dirt Town\mods\trainer_plus\mod.toml
+         Dirt Town\mods\dirttown_casual\dirttown_casual.dll
+         Dirt Town\mods\dirttown_casual\mod.toml
   4. Start the game and load a site. Press F11.
 
 USE
@@ -51,7 +57,7 @@ USE
   the camera.
 
 SETTINGS
-  Dirt Town\mod_configs\trainer_plus.ini, written by the loader the first time the mod loads. Open it
+  Dirt Town\mod_configs\dirttown_casual.ini, written by the loader the first time the mod loads. Open it
   in Notepad, change what is after the = sign and save: the game picks it up within a second.
     menu = F11                       the key that opens the sheet
     break rocks = none               a key that breaks the rocks around you without the sheet
@@ -68,11 +74,11 @@ MULTIPLAYER
   game with other players, because nothing says they reach their games.
 
 IF SOMETHING IS WRONG
-  Dirt Town\mods\modloader.log: lines starting with "trainer_plus:" say what it found and did.
+  Dirt Town\mods\modloader.log: lines starting with "dirttown_casual:" say what it found and did.
   Please attach that file (and %APPDATA%\Dirt Town\dirttown.log) to a GitHub issue.
 
 UNINSTALL
-  Delete the Dirt Town\mods\trainer_plus folder (and mod_configs\trainer_plus.ini if you like).
+  Delete the Dirt Town\mods\dirttown_casual folder (and mod_configs\dirttown_casual.ini if you like).
   Rocks you broke or destroyed and loads you laid stay that way in your save, as the game made them.
 
 License: MIT. Includes Dear ImGui (MIT) and the Mod Loader SDK (MIT): THIRD-PARTY-NOTICES.txt.

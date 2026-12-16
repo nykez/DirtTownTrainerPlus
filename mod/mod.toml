@@ -1,20 +1,20 @@
-# Trainer Plus: extra tools next to the Dirt Town Trainer. F11 opens its sheet.
-#   trainer_plus.dll   the code; the Mod Loader starts it with the game
-name = "Trainer Plus"
-version = "0.4.0"
+# Dirt Town Casual (formerly Trainer Plus): skips the grind for players short on time. F11 opens its sheet.
+#   dirttown_casual.dll   the code; the Mod Loader starts it with the game
+name = "Dirt Town Casual"
+version = "0.5.0"
 author = "nykez"
-description = "Breaks the rocks around you smaller or destroys them outright, and fills a hauler's or tipper's bed with any loose material. F11 opens it."
+description = "For when you don't have time to crush every rock or load every bed: breaks or removes the rocks around you, clears blast rock, and fills a hauler's or tipper's bed with any loose material. F11 opens it."
 loader = "2.0"
 enabled = true
 # the game routines it calls are at addresses of these builds only: on another build the loader leaves it off
 game = ["25c710534b58", "5c25db8fe242", "9b728dc85f75"]
-needs = ["trainer_plus.dll"]
+needs = ["dirttown_casual.dll"]
 events = ["tick", "frame"]
 
 [[setting]]
 name = "menu"
 default = "F11"
-help = "Opens and closes the Trainer Plus sheet."
+help = "Opens and closes the Dirt Town Casual sheet."
 
 [[setting]]
 name = "break rocks"

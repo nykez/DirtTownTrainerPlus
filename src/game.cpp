@@ -11,7 +11,7 @@ namespace {
     char g_status[200] = "not checked yet";
     SessionFn g_session = nullptr;
 
-    // ---- the game routines Trainer Plus calls, and their first 16 bytes on a build
+    // ---- the game routines Dirt Town Casual calls, and their first 16 bytes on a build
     struct Code { std::uint32_t rva; std::uint8_t head[16]; };
     // a routine with no address (0) is not known on that build: what needs it stays off there, the rest works
     enum { R_FILL_HAULER, R_FILL_TIPPER, R_ABOARD, R_SHOT, R_REMOVE, R_COUNT };

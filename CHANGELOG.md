@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0 - unreleased
+
+**Trainer Plus is now Dirt Town Casual.** Same tools, new name. It's made for players who don't have time to crush
+every rock or load every bed by hand. Runs on the same game builds as 0.4.0, with the same Mod Loader (4.0.1 or newer
+on 25c710534b58).
+
+- The mod folder, DLL and settings file are now `mods\dirttown_casual`, `dirttown_casual.dll` and
+  `mod_configs\dirttown_casual.ini`. The repo is now [nykez/DirtTownCasual](https://github.com/nykez/DirtTownCasual).
+- **Your settings come with you.** The first time it loads, it copies your hotkeys, radius, rock limit, material and
+  the other settings from `mod_configs\trainer_plus.ini`, then renames that file to `trainer_plus.ini.migrated`.
+- If the old `mods\trainer_plus` is still installed, the log says so and a note in the first site asks you to delete
+  it, because otherwise both mods load and both open on F11.
+
+### Install
+
+Needs the [Dirt Town Mod Loader](https://github.com/veilednet/DirtTownModLoader) 4.0.1 or newer. Download
+`DirtTownCasual-0.5.0.zip` below and drag its `mods` folder into the Dirt Town folder (Steam: right-click
+Dirt Town > Manage > Browse local files). **Then delete the old `mods\trainer_plus` folder.** F11 in a site.
+
 ## 0.4.0 - 2026-12-14
 
 Runs on Dirt Town 0.2.0 build 25c710534b58 (Steam public since 2026-12-13). The older 5c25db8fe242 and 9b728dc85f75

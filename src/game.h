@@ -1,4 +1,4 @@
-// Everything Trainer Plus knows about Dirt Town, one column per game build (game.cpp, kBuilds):
+// Everything Dirt Town Casual knows about Dirt Town, one column per game build (game.cpp, kBuilds):
 //   25c710534b58   0.2.0, Steam public from 2026-12-13
 //   5c25db8fe242   0.2.0, Steam public and staging 2026-12-10 .. 2026-12-13
 //   9b728dc85f75   0.1.0, Steam public 2026-12-07 .. 2026-12-10
@@ -130,7 +130,7 @@ namespace game {
     // lays m3 of the material in the bed with the game's own fill (main thread only); m3 laid, -1 on failure (err).
     // A hard material is refused: it would lie there for good
     double FillBed(std::uintptr_t s, const Bed& b, int material, double m3, char* err, std::size_t n);
-    // hard material lying in a bed (an older Trainer Plus filled beds with it): how much, the material there is
+    // hard material lying in a bed (an older version of this mod filled beds with it): how much, the material there is
     // most of, and what that one breaks to. false: this build's loads are not known, or the bed reads wrong
     struct SolidLoad { double m3 = 0; int material = -1; int fines = -1; };
     bool SolidAboard(std::uintptr_t s, const Bed& b, SolidLoad& out);
