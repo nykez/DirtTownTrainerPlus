@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 - unreleased
+## 0.5.0 - 2026-12-16
 
 **Trainer Plus is now Dirt Town Casual.** Same tools, new name. It's made for players who don't have time to crush
 every rock or load every bed by hand. Runs on the same game builds as 0.4.0, with the same Mod Loader (4.0.1 or newer
